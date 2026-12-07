@@ -1,0 +1,13 @@
+{
+  "name": "mia-virtual-office",
+  "version": "1.0.0",
+  "description": "2D Pixel-Art Virtual AI Office Dashboard for MIA Customer Support (PostgreSQL + Claude + Fonnte + n8n)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "pg": "^8.13.1"
+  }
+}

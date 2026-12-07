@@ -1,0 +1,791 @@
+{
+  "id": "xQAX5qTzNBfZ44W5",
+  "name": "Virtual AI Customer Support (Fonnte + Claude API + PostgreSQL)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "fonnte-cs",
+        "responseMode": "onReceived",
+        "responseData": "firstEntryJson",
+        "options": {}
+      },
+      "id": "node-webhook-fonnte",
+      "name": "Webhook Fonnte",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 300],
+      "webhookId": "fonnte-ai-cs-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "// TAHAP 3.3: Parsing Data, Validasi Anti-Infinite-Loop, Admin Command & Pre-Check Keyword Eskalasi\nconst raw = $input.first().json || {};\nconst body = (raw.body && typeof raw.body === 'object') ? raw.body : raw;\n\nconst normalizePhone = (num) => {\n  const digits = String(num || '').replace(/[^0-9]/g, '');\n  if (!digits) return '';\n  if (digits.startsWith('0')) return '62' + digits.slice(1);\n  return digits;\n};\n\nconst botPhone = normalizePhone($env.BOT_WHATSAPP);\nconst adminPhone = normalizePhone($env.ADMIN_WHATSAPP);\n\nconst rawSender = String(body.sender || body.pengirim || '').trim();\nconst sender = normalizePhone(rawSender);\nconst customerName = String(body.name || body.pushname || 'Pelanggan').trim();\nconst message = String(body.message || body.pesan || '').trim();\nconst mediaUrl = String(body.url || body.media || '').trim();\nconst extension = String(body.extension || '').toLowerCase().trim();\n\n// Proteksi Infinite Loop & Filter Pesan Non-Personal (Tahap 3.3)\nconst fromMe = body.fromMe === true || String(body.fromMe).toLowerCase() === 'true' || String(body.inboxid || '').toLowerCase() === 'sent';\nconst isGroup = body.isgroup === true || String(body.isgroup).toLowerCase() === 'true' || rawSender.includes('@g.us') || rawSender.includes('-');\nconst isStatus = rawSender.includes('status@broadcast');\n\nif (!sender || fromMe || isGroup || isStatus || (botPhone && sender === botPhone) || (!message && !mediaUrl)) {\n  return [{ json: { valid: false, reason: 'Ignored: empty, group, status, or bot self-message (anti-loop)' } }];\n}\n\n// Cek Perintah Admin Human-in-the-Loop (dari nomor ADMIN_WHATSAPP)\nif (adminPhone && sender === adminPhone) {\n  const cmdMatch = message.match(/^\\/(resume|pause|status)\\s+(\\+?[0-9\\-\\s]+)$/i);\n  if (cmdMatch) {\n    return [{\n      json: {\n        valid: true,\n        isAdminCommand: true,\n        adminAction: cmdMatch[1].toLowerCase(),\n        targetSession: normalizePhone(cmdMatch[2]),\n        adminPhone,\n        rawMessage: message\n      }\n    }];\n  }\n  // Chat biasa dari nomor admin tetap diproses sebagai customer agar admin mudah melakukan testing langsung\n}\n\n// Deteksi Lampiran Gambar untuk Claude Vision (Tahap 4.3)\nconst imageExts = ['jpg', 'jpeg', 'png', 'webp', 'gif'];\nconst urlIsImage = /\\.(jpe?g|png|webp|gif)(\\?.*)?$/i.test(mediaUrl);\nconst hasImage = Boolean(mediaUrl && (imageExts.includes(extension) || urlIsImage || String(body.type || '').toLowerCase() === 'image'));\n\n// Pre-Check Keyword Eskalasi Darurat (Tahap 5.1)\nconst escalationKeywords = [\n  'bicara dengan manusia',\n  'hubungi manusia',\n  'cs manusia',\n  'cs asli',\n  'operator manusia',\n  'bicara dengan admin',\n  'hubungi admin',\n  'minta admin',\n  'panggil manajer',\n  'penipuan',\n  'penipu',\n  'lapor polisi',\n  'laporkan polisi',\n  'kecewa berat',\n  'parah banget',\n  'minta refund'\n];\n\nconst lowerMsg = message.toLowerCase();\nconst matchedKeyword = escalationKeywords.find((kw) => lowerMsg.includes(kw)) || '';\n\nreturn [{\n  json: {\n    valid: true,\n    isAdminCommand: false,\n    session_id: sender,\n    customer_name: customerName,\n    message: message || (hasImage ? '[Pelanggan mengirim gambar]' : '[Pelanggan mengirim media]'),\n    media_url: mediaUrl,\n    has_image: hasImage,\n    keyword_escalation: Boolean(matchedKeyword),\n    keyword_reason: matchedKeyword ? `Terdeteksi kata kunci eskalasi: \"${matchedKeyword}\"` : ''\n  }\n}];"
+      },
+      "id": "node-parse-validate",
+      "name": "Parse & Validasi Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-is-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-filter-valid",
+      "name": "Filter Pesan Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-admin-cmd",
+              "leftValue": "={{ $json.isAdminCommand }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-check-admin",
+      "name": "Cek Perintah Admin?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH resolve_logs AS (\n  UPDATE escalation_logs\n  SET resolved_at = NOW()\n  WHERE session_id = $1\n    AND resolved_at IS NULL\n    AND $2 = 'resume'\n),\nupserted AS (\n  INSERT INTO chat_sessions (session_id, is_escalated, escalated_at, escalation_reason, bot_paused_until, updated_at)\n  VALUES (\n    $1,\n    CASE WHEN $2 = 'pause' THEN TRUE ELSE FALSE END,\n    CASE WHEN $2 = 'pause' THEN NOW() ELSE NULL END,\n    CASE WHEN $2 = 'pause' THEN 'Di-pause manual oleh admin' ELSE NULL END,\n    CASE WHEN $2 = 'pause' THEN NOW() + INTERVAL '24 hours' ELSE NULL END,\n    NOW()\n  )\n  ON CONFLICT (session_id) DO UPDATE SET\n    is_escalated = CASE\n      WHEN $2 = 'resume' THEN FALSE\n      WHEN $2 = 'pause' THEN TRUE\n      ELSE chat_sessions.is_escalated\n    END,\n    bot_paused_until = CASE\n      WHEN $2 = 'resume' THEN NULL\n      WHEN $2 = 'pause' THEN NOW() + INTERVAL '24 hours'\n      ELSE chat_sessions.bot_paused_until\n    END,\n    escalation_reason = CASE\n      WHEN $2 = 'resume' THEN NULL\n      WHEN $2 = 'pause' THEN 'Di-pause manual oleh admin'\n      ELSE chat_sessions.escalation_reason\n    END,\n    updated_at = NOW()\n  RETURNING session_id, is_escalated, bot_paused_until, escalation_reason\n)\nSELECT\n  session_id,\n  is_escalated,\n  bot_paused_until,\n  escalation_reason,\n  $2::text AS action_executed\nFROM upserted;",
+        "options": {
+          "queryReplacement": "={{ [$json.targetSession, $json.adminAction] }}"
+        }
+      },
+      "id": "node-admin-db",
+      "name": "Eksekusi Perintah Admin (DB)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [980, 80],
+      "credentials": {
+        "postgres": {
+          "id": "cs-postgres-memory-cred",
+          "name": "PostgreSQL CS Memory"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.fonnte.com/send",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ $env.FONNTE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ target: $env.ADMIN_WHATSAPP, countryCode: '62', message: `✅ *Perintah Admin Dijalankan*\\n• Aksi: /${$json.action_executed}\\n• Nomor Customer: ${$json.session_id}\\n• Status Bot: ${$json.is_escalated ? '⏸️ PAUSE (Ditangani Admin)' : '▶️ AKTIF (Ditangani AI)'}${ $json.bot_paused_until ? '\\n• Pause hingga: ' + $json.bot_paused_until : '' }` }) }}",
+        "options": {}
+      },
+      "id": "node-admin-reply",
+      "name": "Balas Konfirmasi Admin (Fonnte)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1240, 80]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO chat_sessions (session_id, customer_name, updated_at)\nVALUES ($1, $2, NOW())\nON CONFLICT (session_id) DO UPDATE SET\n  customer_name = COALESCE(NULLIF(EXCLUDED.customer_name, ''), chat_sessions.customer_name),\n  updated_at = NOW()\nRETURNING\n  session_id,\n  customer_name,\n  is_escalated,\n  bot_paused_until,\n  (is_escalated = TRUE AND (bot_paused_until IS NULL OR bot_paused_until > NOW())) AS is_bot_paused;",
+        "options": {
+          "queryReplacement": "={{ [$json.session_id, $json.customer_name] }}"
+        }
+      },
+      "id": "node-check-session",
+      "name": "Cek & Upsert Status Sesi",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [980, 380],
+      "credentials": {
+        "postgres": {
+          "id": "cs-postgres-memory-cred",
+          "name": "PostgreSQL CS Memory"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO chat_history (session_id, sender, message, media_url)\nVALUES ($1, 'user', $2, NULLIF($3, ''))\nRETURNING id, session_id, timestamp;",
+        "options": {
+          "queryReplacement": "={{ [$('Parse & Validasi Payload').first().json.session_id, $('Parse & Validasi Payload').first().json.message, $('Parse & Validasi Payload').first().json.media_url || ''] }}"
+        }
+      },
+      "id": "node-save-user-msg",
+      "name": "Simpan Pesan User ke DB",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1220, 380],
+      "credentials": {
+        "postgres": {
+          "id": "cs-postgres-memory-cred",
+          "name": "PostgreSQL CS Memory"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-bot-paused",
+              "leftValue": "={{ $('Cek & Upsert Status Sesi').first().json.is_bot_paused }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-is-paused",
+      "name": "Bot Sedang Pause?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1460, 380]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-kw-escalation",
+              "leftValue": "={{ $('Parse & Validasi Payload').first().json.keyword_escalation }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-check-keyword-escalation",
+      "name": "Cek Eskalasi Keyword?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1700, 440]
+    },
+    {
+      "parameters": {
+        "jsCode": "// TAHAP 5.1 & 5.2: Respon cepat untuk eskalasi berbasis keyword (tanpa menunggu AI)\nconst parsed = $('Parse & Validasi Payload').first().json;\nconst brand = $env.BRAND_NAME || 'MIA';\nconst lower = String(parsed.message || '').toLowerCase();\nlet category = 'nanya_data';\nif (/(bug|error|crash|down|rusak|gagal|blank|putih|500|502|503|tidak bisa dibuka)/i.test(lower)) {\n  category = 'bug';\n} else if (/(lupa|salah|password|login|otp|keliru|hapus)/i.test(lower)) {\n  category = 'human_error';\n}\n\nreturn [{\n  json: {\n    session_id: parsed.session_id,\n    customer_name: parsed.customer_name,\n    reply: `Halo Kak ${parsed.customer_name}, mohon maaf atas ketidaknyamanannya. 🙏\\n\\nPesan Anda sudah kami tandai sebagai prioritas dan diteruskan langsung ke *Admin ${brand}*. Admin manusia kami akan segera membalas chat ini. Terima kasih atas kesabarannya.`,\n    sentiment: 'angry',\n    category,\n    escalate: true,\n    escalation_reason: parsed.keyword_reason,\n    trigger_type: 'keyword',\n    original_message: parsed.message\n  }\n}];"
+      },
+      "id": "node-fast-escalation",
+      "name": "Siapkan Balasan Eskalasi Cepat",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2020, 220]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT sender, message, media_url, timestamp\nFROM (\n  SELECT sender, message, media_url, timestamp\n  FROM chat_history\n  WHERE session_id = $1\n  ORDER BY timestamp DESC\n  LIMIT $2\n) recent\nORDER BY timestamp ASC;",
+        "options": {
+          "queryReplacement": "={{ [$('Parse & Validasi Payload').first().json.session_id, Number($env.MEMORY_WINDOW_SIZE || 10)] }}"
+        }
+      },
+      "id": "node-fetch-window-memory",
+      "name": "Ambil Riwayat Chat (Windowing)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1960, 540],
+      "credentials": {
+        "postgres": {
+          "id": "cs-postgres-memory-cred",
+          "name": "PostgreSQL CS Memory"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Menggabungkan N baris riwayat chat menjadi 1 item agar node Vision & Claude hanya jalan 1x\nconst historyRows = $input.all().map((item) => item.json);\nconst parsed = $('Parse & Validasi Payload').first().json;\n\nreturn [{\n  json: {\n    ...parsed,\n    history: historyRows\n  }\n}];"
+      },
+      "id": "node-aggregate-memory",
+      "name": "Kumpulkan Konteks Memori",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2200, 540]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-has-image",
+              "leftValue": "={{ $json.has_image }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "cond-has-url",
+              "leftValue": "={{ $json.media_url }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-has-image",
+      "name": "Ada Lampiran Gambar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [2440, 540]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.media_url }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "imageData"
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "node-download-media",
+      "name": "Download Media Fonnte",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2680, 420],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// TAHAP 4.2 & 4.3: Menyusun System Prompt Guardrails, Windowing Messages, & Vision Base64 untuk Claude API\nconst fs = require('fs');\n\nconst ctx = $('Kumpulkan Konteks Memori').first().json;\nconst currentItem = $input.first();\nconst brandName = $env.BRAND_NAME || 'MIA';\nconst model = $env.CLAUDE_MODEL || 'claude-sonnet-4-6';\nconst maxTokens = Number($env.CLAUDE_MAX_TOKENS || 1024);\n\n// 1. Baca Knowledge Base & SOP dari volume Docker (Tahap 1.3)\nlet knowledgeBase = '';\ntry {\n  knowledgeBase = fs.readFileSync('/data/knowledge-base/sop-knowledge-base.md', 'utf8');\n} catch (err) {\n  knowledgeBase = 'Knowledge base belum ditemukan di /data/knowledge-base/sop-knowledge-base.md. Jika pelanggan bertanya hal spesifik, sampaikan bahwa admin akan segera membantu dan set escalate = true.';\n}\n\n// 2. Siapkan lampiran gambar Base64 jika ada (Tahap 4.3 - Claude Vision)\nlet imageBlock = null;\nif (currentItem.binary && currentItem.binary.imageData) {\n  try {\n    const binaryMeta = currentItem.binary.imageData;\n    const buffer = await this.helpers.getBinaryDataBuffer(0, 'imageData');\n    const supportedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];\n    let mimeType = (binaryMeta.mimeType || '').toLowerCase().split(';')[0].trim();\n    if (mimeType === 'image/jpg') mimeType = 'image/jpeg';\n    if (!supportedTypes.includes(mimeType)) mimeType = 'image/jpeg';\n\n    // Batas aman ukuran gambar Claude (~4MB raw)\n    if (buffer && buffer.length > 0 && buffer.length <= 4 * 1024 * 1024) {\n      imageBlock = {\n        type: 'image',\n        source: {\n          type: 'base64',\n          media_type: mimeType,\n          data: buffer.toString('base64')\n        }\n      };\n    }\n  } catch (e) {\n    imageBlock = null;\n  }\n}\n\n// 3. Bangun riwayat percakapan bergantian user/assistant (Tahap 2.3)\nconst rawHistory = Array.isArray(ctx.history) ? ctx.history : [];\nconst messages = [];\n\nfor (const row of rawHistory) {\n  const role = row.sender === 'user' ? 'user' : 'assistant';\n  const text = String(row.message || '').trim();\n  if (!text) continue;\n\n  if (messages.length > 0 && messages[messages.length - 1].role === role) {\n    messages[messages.length - 1].content += `\\n${text}`;\n  } else {\n    messages.push({ role, content: text });\n  }\n}\n\n// Anthropic API mewajibkan pesan pertama ber-role 'user'\nwhile (messages.length > 0 && messages[0].role !== 'user') {\n  messages.shift();\n}\n\n// Pastikan ada pesan user terakhir\nif (messages.length === 0 || messages[messages.length - 1].role !== 'user') {\n  messages.push({ role: 'user', content: ctx.message || 'Halo' });\n}\n\n// Lampirkan blok Vision pada pesan user terbaru jika ada gambar\nif (imageBlock) {\n  const lastIdx = messages.length - 1;\n  const lastText = String(messages[lastIdx].content || '');\n  messages[lastIdx] = {\n    role: 'user',\n    content: [\n      imageBlock,\n      {\n        type: 'text',\n        text: `${lastText}\\n\\n[Catatan Sistem: Pelanggan melampirkan gambar di atas. Analisa gambar tersebut dengan teliti sesuai SOP.]`\n      }\n    ]\n  };\n}\n\n// 4. System Prompt Guardrails Anti-Halusinasi + Deteksi Sentimen & Eskalasi (Tahap 4.2 & 5.1)\nconst systemPrompt = `Anda adalah Virtual AI Customer Support & Helpdesk resmi untuk ${brandName}.\nNama pengguna saat ini: ${ctx.customer_name} (No. WA: ${ctx.session_id}).\n\n=== ATURAN MUTLAK (GUARDRAILS) ===\n1. PERSONA & GAYA BAHASA: Ramah, tenang, empatik, solutif, ringkas, dan natural seperti tim Customer Support profesional di WhatsApp (Bahasa Indonesia). Gunakan sapaan \"Kak ${ctx.customer_name}\" atau \"Kak\". Gunakan daftar bernomor untuk langkah troubleshooting dan format *tebal* WhatsApp secukupnya.\n2. ANTI-HALUSINASI MUTLAK: Jawab HANYA berdasarkan KNOWLEDGE BASE & SOP di bawah ini. DILARANG KERAS mengarang fitur aplikasi, langkah menu yang tidak ada, jadwal perbaikan/rilis, SLA, atau status tiket yang tidak tertulis di Knowledge Base.\n3. KETIKA TIDAK TAHU: Jika kendala atau pertanyaan tidak tercantum di Knowledge Base, katakan dengan jujur dan sopan bahwa Anda akan meneruskannya ke Tim Support/Teknis ${brandName}, lalu set \"escalate\": true.\n4. ANALISA GAMBAR (VISION): Jika pengguna mengirim gambar (screenshot error, kode status, atau tampilan kendala aplikasi), jelaskan temuan penting dari gambar tersebut secara akurat. Jika terlihat bug sistem atau error server (5xx), rangkum error-nya dan set \"escalate\": true agar tim teknis segera menindaklanjuti.\n5. ESKALASI HUMAN-IN-THE-LOOP: Set \"escalate\": true apabila:\n   - Pengguna meminta bicara dengan manusia/admin/tim teknis\n   - Pengguna marah, frustrasi berat, atau komplain serius\n   - Pengguna melaporkan bug sistem, server down, kehilangan data, atau masalah akun yang butuh verifikasi manual\n   - Langkah troubleshooting dasar tidak menyelesaikan masalah atau pertanyaan di luar cakupan Knowledge Base\n6. KLASIFIKASI KATEGORI PENGADUAN OTOMATIS: Wajib pilih tepat 1 nilai untuk field \"category\":\n   - \"bug\": Gangguan sistem, error aplikasi, crash, layar putih, server error (500/502/503), fitur rusak/tidak jalan, gagal sinkronisasi dari sistem, atau screenshot error teknis.\n   - \"nanya_data\": Pengguna hanya bertanya informasi, cek data/status, tanya jam operasional, FAQ, atau minta panduan umum tanpa ada kerusakan/kesalahan.\n   - \"human_error\": Kesalahan atau kelalaian dari sisi pengguna sendiri (lupa password, salah ketik email/OTP, salah langkah klik, belum update aplikasi/clear cache, lupa aktifkan izin notifikasi/internet).\n   - \"umum\": Hanya sapaan ringan (misal \"halo\", \"tes\", \"terima kasih\") tanpa pengaduan atau pertanyaan spesifik.\n\n=== FORMAT OUTPUT WAJIB (JSON MURNI) ===\nBalas HANYA dengan objek JSON valid tanpa teks tambahan di luar JSON:\n{\n  \"reply\": \"Teks balasan ramah dan solutif untuk dikirim ke WhatsApp pengguna\",\n  \"sentiment\": \"positive | neutral | negative | angry\",\n  \"category\": \"bug | nanya_data | human_error | umum\",\n  \"escalate\": false,\n  \"escalation_reason\": \"Alasan singkat jika escalate=true, atau string kosong jika false\"\n}\n\n=== KNOWLEDGE BASE & SOP RESMI ===\n${knowledgeBase}`;\n\nreturn [{\n  json: {\n    claudePayload: {\n      model,\n      max_tokens: maxTokens,\n      temperature: 0.2,\n      system: systemPrompt,\n      messages\n    }\n  }\n}];"
+      },
+      "id": "node-prepare-claude",
+      "name": "Siapkan Request Claude API",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2940, 540]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "={{ $env.ANTHROPIC_API_KEY }}"
+            },
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.claudePayload) }}",
+        "options": {
+          "timeout": 45000
+        }
+      },
+      "id": "node-call-claude",
+      "name": "Panggil Claude API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [3180, 540]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mem-parsing output JSON terstruktur dari Claude (dengan fallback aman jika bukan JSON)\nconst claudeRes = $input.first().json || {};\nconst ctx = $('Kumpulkan Konteks Memori').first().json;\n\nlet rawText = '';\nif (Array.isArray(claudeRes.content)) {\n  rawText = claudeRes.content\n    .filter((c) => c.type === 'text')\n    .map((c) => c.text)\n    .join('\\n')\n    .trim();\n}\n\nlet parsed = null;\nif (rawText) {\n  // Bersihkan markdown code fence jika Claude membungkus JSON\n  const cleaned = rawText\n    .replace(/^```json\\s*/i, '')\n    .replace(/^```\\s*/i, '')\n    .replace(/```$/i, '')\n    .trim();\n  try {\n    parsed = JSON.parse(cleaned);\n  } catch (e) {\n    // Coba ekstrak blok JSON pertama di dalam teks\n    const match = cleaned.match(/\\{[\\s\\S]*\\}/);\n    if (match) {\n      try {\n        parsed = JSON.parse(match[0]);\n      } catch (e2) {\n        parsed = null;\n      }\n    }\n  }\n}\n\nconst allowedSentiments = ['positive', 'neutral', 'negative', 'angry'];\nconst sentiment = parsed && allowedSentiments.includes(parsed.sentiment)\n  ? parsed.sentiment\n  : 'neutral';\n\nconst allowedCategories = ['bug', 'nanya_data', 'human_error', 'umum'];\nconst category = parsed && allowedCategories.includes(parsed.category)\n  ? parsed.category\n  : 'nanya_data';\n\nconst reply = (parsed && typeof parsed.reply === 'string' && parsed.reply.trim())\n  ? parsed.reply.trim()\n  : (rawText || 'Halo Kak, mohon maaf sistem sedang sibuk. Pesan Anda akan segera dibantu oleh Admin kami.');\n\nconst escalate = Boolean(parsed && parsed.escalate === true) || sentiment === 'angry';\nconst escalationReason = (parsed && parsed.escalation_reason)\n  ? String(parsed.escalation_reason).trim()\n  : (escalate ? 'Sentimen pelanggan negatif/marah atau perlu verifikasi admin' : '');\n\nreturn [{\n  json: {\n    session_id: ctx.session_id,\n    customer_name: ctx.customer_name,\n    reply,\n    sentiment,\n    category,\n    escalate,\n    escalation_reason: escalationReason,\n    trigger_type: 'ai_sentiment',\n    original_message: ctx.message\n  }\n}];"
+      },
+      "id": "node-parse-claude",
+      "name": "Parse Respon Claude",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3420, 540]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH inserted AS (\n  INSERT INTO chat_history (session_id, sender, message, sentiment, category)\n  VALUES ($1, 'assistant', $2, $3, $9)\n  RETURNING id, timestamp\n),\nupd_sess AS (\n  UPDATE chat_sessions\n  SET last_category = CASE WHEN $9 <> 'umum' THEN $9 ELSE COALESCE(last_category, $9) END,\n      updated_at = NOW()\n  WHERE session_id = $1\n)\nSELECT\n  inserted.id AS log_id,\n  inserted.timestamp,\n  $1::text AS session_id,\n  $2::text AS reply,\n  $3::text AS sentiment,\n  $4::boolean AS escalate,\n  $5::text AS escalation_reason,\n  $6::text AS trigger_type,\n  $7::text AS customer_name,\n  $8::text AS original_message,\n  $9::text AS category\nFROM inserted;",
+        "options": {
+          "queryReplacement": "={{ [$json.session_id, $json.reply, $json.sentiment, $json.escalate, $json.escalation_reason || '', $json.trigger_type || 'ai_sentiment', $json.customer_name || 'Pelanggan', $json.original_message || '', $json.category || 'nanya_data'] }}"
+        }
+      },
+      "id": "node-save-ai-msg",
+      "name": "Simpan Respon AI ke DB",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [3700, 380],
+      "credentials": {
+        "postgres": {
+          "id": "cs-postgres-memory-cred",
+          "name": "PostgreSQL CS Memory"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.fonnte.com/send",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ $env.FONNTE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ target: $json.session_id, message: $json.reply, countryCode: '62' }) }}",
+        "options": {}
+      },
+      "id": "node-send-customer",
+      "name": "Kirim Balasan ke Customer (Fonnte)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [3940, 380]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-need-escalation",
+              "leftValue": "={{ $('Simpan Respon AI ke DB').first().json.escalate }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-need-escalation",
+      "name": "Perlu Eskalasi?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [4180, 380]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH pause_session AS (\n  UPDATE chat_sessions\n  SET\n    is_escalated = TRUE,\n    escalated_at = NOW(),\n    escalation_reason = $2,\n    bot_paused_until = NOW() + make_interval(mins => $3),\n    updated_at = NOW()\n  WHERE session_id = $1\n  RETURNING session_id, bot_paused_until\n),\nlog_esc AS (\n  INSERT INTO escalation_logs (session_id, trigger_type, trigger_message, reason, category, admin_notified)\n  VALUES ($1, $4, $5, $2, $6, TRUE)\n  RETURNING id\n)\nSELECT\n  pause_session.session_id,\n  pause_session.bot_paused_until,\n  log_esc.id AS escalation_id\nFROM pause_session, log_esc;",
+        "options": {
+          "queryReplacement": "={{ [$('Simpan Respon AI ke DB').first().json.session_id, $('Simpan Respon AI ke DB').first().json.escalation_reason || 'Eskalasi otomatis', Number($env.ESCALATION_PAUSE_MINUTES || 60), $('Simpan Respon AI ke DB').first().json.trigger_type || 'ai_sentiment', $('Simpan Respon AI ke DB').first().json.original_message || '', $('Simpan Respon AI ke DB').first().json.category || 'bug'] }}"
+        }
+      },
+      "id": "node-pause-and-log",
+      "name": "Pause Bot & Catat Eskalasi (DB)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [4440, 280],
+      "credentials": {
+        "postgres": {
+          "id": "cs-postgres-memory-cred",
+          "name": "PostgreSQL CS Memory"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.fonnte.com/send",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ $env.FONNTE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ target: $env.ADMIN_WHATSAPP, countryCode: '62', message: `🚨 *ESKALASI CUSTOMER SUPPORT* 🚨\\n\\n• *Customer*: ${$('Simpan Respon AI ke DB').first().json.customer_name}\\n• *No. WA*: ${$('Simpan Respon AI ke DB').first().json.session_id}\\n• *Kategori*: ${($('Simpan Respon AI ke DB').first().json.category || 'nanya_data').toUpperCase()}\\n• *Sentimen*: ${$('Simpan Respon AI ke DB').first().json.sentiment}\\n• *Alasan*: ${$('Simpan Respon AI ke DB').first().json.escalation_reason}\\n• *Pesan Terakhir*: \"${$('Simpan Respon AI ke DB').first().json.original_message}\"\\n\\n⏸️ *Bot otomatis di-PAUSE* selama ${$env.ESCALATION_PAUSE_MINUTES || 60} menit untuk nomor ini.\\n👉 Balas langsung ke customer via WhatsApp, lalu ketik perintah berikut ke nomor bot jika sudah selesai:\\n\\n*/resume ${$('Simpan Respon AI ke DB').first().json.session_id}*` }) }}",
+        "options": {}
+      },
+      "id": "node-notify-admin",
+      "name": "Notifikasi WA Darurat ke Admin (Fonnte)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [4700, 280]
+    }
+  ],
+  "connections": {
+    "Webhook Fonnte": {
+      "main": [
+        [
+          {
+            "node": "Parse & Validasi Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse & Validasi Payload": {
+      "main": [
+        [
+          {
+            "node": "Filter Pesan Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Pesan Valid": {
+      "main": [
+        [
+          {
+            "node": "Cek Perintah Admin?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Cek Perintah Admin?": {
+      "main": [
+        [
+          {
+            "node": "Eksekusi Perintah Admin (DB)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Cek & Upsert Status Sesi",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eksekusi Perintah Admin (DB)": {
+      "main": [
+        [
+          {
+            "node": "Balas Konfirmasi Admin (Fonnte)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cek & Upsert Status Sesi": {
+      "main": [
+        [
+          {
+            "node": "Simpan Pesan User ke DB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simpan Pesan User ke DB": {
+      "main": [
+        [
+          {
+            "node": "Bot Sedang Pause?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bot Sedang Pause?": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Cek Eskalasi Keyword?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cek Eskalasi Keyword?": {
+      "main": [
+        [
+          {
+            "node": "Siapkan Balasan Eskalasi Cepat",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ambil Riwayat Chat (Windowing)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Siapkan Balasan Eskalasi Cepat": {
+      "main": [
+        [
+          {
+            "node": "Simpan Respon AI ke DB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ambil Riwayat Chat (Windowing)": {
+      "main": [
+        [
+          {
+            "node": "Kumpulkan Konteks Memori",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kumpulkan Konteks Memori": {
+      "main": [
+        [
+          {
+            "node": "Ada Lampiran Gambar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ada Lampiran Gambar?": {
+      "main": [
+        [
+          {
+            "node": "Download Media Fonnte",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Siapkan Request Claude API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Media Fonnte": {
+      "main": [
+        [
+          {
+            "node": "Siapkan Request Claude API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Siapkan Request Claude API": {
+      "main": [
+        [
+          {
+            "node": "Panggil Claude API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Panggil Claude API": {
+      "main": [
+        [
+          {
+            "node": "Parse Respon Claude",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Respon Claude": {
+      "main": [
+        [
+          {
+            "node": "Simpan Respon AI ke DB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simpan Respon AI ke DB": {
+      "main": [
+        [
+          {
+            "node": "Kirim Balasan ke Customer (Fonnte)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kirim Balasan ke Customer (Fonnte)": {
+      "main": [
+        [
+          {
+            "node": "Perlu Eskalasi?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Perlu Eskalasi?": {
+      "main": [
+        [
+          {
+            "node": "Pause Bot & Catat Eskalasi (DB)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Pause Bot & Catat Eskalasi (DB)": {
+      "main": [
+        [
+          {
+            "node": "Notifikasi WA Darurat ke Admin (Fonnte)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "timezone": "Asia/Jakarta"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "AI Customer Support"
+    },
+    {
+      "name": "Fonnte"
+    },
+    {
+      "name": "Claude API"
+    }
+  ]
+}

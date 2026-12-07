@@ -1,0 +1,1064 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MIA HQ — Presentation Deck (Virtual AI Customer Support System)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-deep: #0b1020;
+      --bg-slide: #11182c;
+      --bg-card: #19223d;
+      --bg-card-2: #1f2b4d;
+      --border: #30406e;
+      --border-hi: #556fb5;
+      --text: #f1f5ff;
+      --muted: #9eb0db;
+      --purple: #7c4dff;
+      --green: #34d399;
+      --blue: #60a5fa;
+      --amber: #fbbf24;
+      --red: #fb7185;
+      --pixel: 'Press Start 2P', monospace;
+      --sans: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      height: 100%;
+      background: var(--bg-deep);
+      color: var(--text);
+      font-family: var(--sans);
+      overflow: hidden;
+    }
+
+    /* Stage container centers 16:9 slide */
+    .deck-stage {
+      width: 100vw;
+      height: calc(100vh - 54px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+
+    .slide {
+      display: none;
+      width: min(1240px, 96vw, calc((100vh - 90px) * 16 / 9));
+      aspect-ratio: 16 / 9;
+      background: radial-gradient(circle at 85% 15%, #1d284c 0%, var(--bg-slide) 55%, #0e1426 100%);
+      border: 2px solid var(--border-hi);
+      border-radius: 16px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+      padding: 36px 46px;
+      position: relative;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+    }
+
+    .slide.active {
+      display: flex;
+      animation: fadeSlide 0.25s ease-out;
+    }
+
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .slide-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+
+    .kicker {
+      font-family: var(--pixel);
+      font-size: 10px;
+      letter-spacing: 1.5px;
+      color: var(--green);
+      text-transform: uppercase;
+    }
+
+    .slide-num-tag {
+      font-family: var(--pixel);
+      font-size: 10px;
+      color: var(--muted);
+      background: rgba(17, 24, 44, 0.85);
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      border-radius: 6px;
+    }
+
+    h1 {
+      font-size: clamp(26px, 3vw, 40px);
+      font-weight: 800;
+      line-height: 1.15;
+      letter-spacing: -0.5px;
+    }
+
+    h2 {
+      font-size: clamp(20px, 2.2vw, 30px);
+      font-weight: 800;
+      line-height: 1.2;
+      margin-bottom: 6px;
+    }
+
+    .subtitle {
+      font-size: clamp(12px, 1.15vw, 15px);
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    .slide-body {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-height: 0;
+      gap: 14px;
+    }
+
+    .slide-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: var(--muted);
+      border-top: 1px solid rgba(85, 111, 181, 0.25);
+      padding-top: 10px;
+      margin-top: 12px;
+    }
+
+    /* Grids & Cards */
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+    .grid-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+
+    .card {
+      background: var(--bg-card);
+      border: 1.5px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .card.highlight { border-color: var(--purple); background: linear-gradient(180deg, #212a52, var(--bg-card)); }
+    .card.green { border-color: var(--green); }
+    .card.blue { border-color: var(--blue); }
+    .card.amber { border-color: var(--amber); }
+    .card.red { border-color: var(--red); }
+
+    .card h3 {
+      font-size: 15px;
+      font-weight: 700;
+      color: #fff;
+    }
+
+    .card p, .card li {
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: #d6e0fa;
+    }
+
+    .card ul {
+      padding-left: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .pill {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      width: fit-content;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+    .pill.green { background: #0f3d2a; color: #6ee7b7; border: 1px solid #34d399; }
+    .pill.blue { background: #132f5c; color: #93c5fd; border: 1px solid #60a5fa; }
+    .pill.amber { background: #4a320a; color: #fde68a; border: 1px solid #fbbf24; }
+    .pill.red { background: #521325; color: #fda4af; border: 1px solid #fb7185; }
+    .pill.purple { background: #311b63; color: #d8b4fe; border: 1px solid #a78bfa; }
+
+    /* Cover Layout */
+    .cover-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 1.15fr;
+      gap: 28px;
+      align-items: center;
+      height: 100%;
+    }
+
+    .hero-frame {
+      border: 3px solid var(--border-hi);
+      border-radius: 14px;
+      overflow: hidden;
+      background: #0b1020;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+    }
+
+    .hero-frame img {
+      width: 100%;
+      height: auto;
+      display: block;
+      image-rendering: pixelated;
+    }
+
+    .tag-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 14px;
+    }
+
+    /* n8n SVG Model Frame */
+    .diagram-frame {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #0d1324;
+      border: 2px solid var(--border-hi);
+      border-radius: 12px;
+      padding: 8px;
+      overflow: hidden;
+    }
+
+    .diagram-frame img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+
+    /* Character Pixel Avatars */
+    .char-card {
+      background: var(--bg-card);
+      border: 2px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 8px;
+    }
+
+    .char-avatar {
+      width: 68px;
+      height: 68px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 3px solid var(--border-hi);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 6px 14px rgba(0, 0, 0, 0.35);
+    }
+
+    .char-name {
+      font-family: var(--pixel);
+      font-size: 12px;
+      color: #fff;
+      margin-top: 2px;
+    }
+
+    .char-role {
+      font-size: 11px;
+      font-weight: 700;
+      color: #8ee6ff;
+    }
+
+    .char-desc {
+      font-size: 11.5px;
+      color: #cbd5f0;
+      line-height: 1.45;
+    }
+
+    .profile-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .profile-avatar-sm {
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      background: #fff;
+      border: 3px solid var(--border-hi);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .kpi-mini-bar {
+      height: 10px;
+      background: #0c1222;
+      border: 1px solid var(--border-hi);
+      border-radius: 4px;
+      overflow: hidden;
+      margin-top: 4px;
+    }
+    .kpi-mini-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #22c55e, #4ade80);
+    }
+
+    /* Architecture Flow Strip */
+    .arch-flow {
+      display: grid;
+      grid-template-columns: 1fr 30px 1fr 30px 1fr 30px 1fr;
+      align-items: center;
+      gap: 6px;
+    }
+    .arch-arrow {
+      text-align: center;
+      font-size: 20px;
+      color: var(--green);
+      font-weight: 800;
+    }
+
+    /* Bottom Navigation Controls */
+    .deck-controls {
+      height: 54px;
+      background: #131a2f;
+      border-top: 2px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 20px;
+      gap: 14px;
+    }
+
+    .ctrl-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .ctrl-btn {
+      background: #222e52;
+      color: #fff;
+      border: 1.5px solid var(--border-hi);
+      border-radius: 8px;
+      padding: 7px 13px;
+      font-family: var(--sans);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .ctrl-btn:hover { background: #2e3e6e; }
+    .ctrl-btn.primary { background: var(--purple); border-color: #a78bfa; }
+    .ctrl-btn.primary:hover { background: #8c62ff; }
+
+    .progress-track {
+      flex: 1;
+      max-width: 360px;
+      height: 8px;
+      background: #0c1120;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--purple), var(--green));
+      transition: width 0.25s ease;
+    }
+
+    .counter-text {
+      font-family: var(--pixel);
+      font-size: 11px;
+      color: #dce5ff;
+      min-width: 72px;
+      text-align: center;
+    }
+
+    /* Print / Save to PDF (exact 16:9 landscape slides!) */
+    @page {
+      size: 13.333in 7.5in;
+      margin: 0;
+    }
+    @media print {
+      html, body {
+        height: auto;
+        overflow: visible;
+        background: #0b1020 !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      .deck-controls { display: none !important; }
+      .deck-stage {
+        display: block !important;
+        height: auto !important;
+        width: 100% !important;
+        padding: 0 !important;
+      }
+      .slide {
+        display: flex !important;
+        width: 13.333in !important;
+        height: 7.5in !important;
+        border-radius: 0 !important;
+        border: none !important;
+        box-shadow: none !important;
+        page-break-after: always;
+        break-after: page;
+        animation: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="deck-stage" id="deckStage">
+
+    <!-- ==================== SLIDE 1: COVER ==================== -->
+    <section class="slide active" data-title="Cover — MIA HQ">
+      <div class="slide-top">
+        <span class="kicker">VIRTUAL AI CUSTOMER SUPPORT SYSTEM</span>
+        <span class="slide-num-tag">01 / 10</span>
+      </div>
+      <div class="slide-body">
+        <div class="cover-grid">
+          <div>
+            <span class="pill green" style="margin-bottom:12px;">LIVE READY • WHATSAPP + 2D VIRTUAL OFFICE</span>
+            <h1 style="margin-bottom:14px;">MIA HQ<br/><span style="color:#7ee3ff;">Virtual AI Customer Support</span></h1>
+            <p class="subtitle">
+              Sistem Helpdesk &amp; Customer Support otomatis 24/7 yang mengintegrasikan <b>WhatsApp (Fonnte)</b>, orkestrasi <b>n8n</b>, kecerdasan <b>Claude AI (Vision + SOP)</b>, memori <b>PostgreSQL</b>, serta <b>2D Pixel Virtual Office</b> lengkap dengan KPI Meter &amp; Reporting.
+            </p>
+            <div class="tag-row">
+              <span class="pill purple">Claude Sonnet 4.6</span>
+              <span class="pill blue">n8n 23-Node Flow</span>
+              <span class="pill green">PostgreSQL Memory</span>
+              <span class="pill amber">Human-in-the-Loop</span>
+              <span class="pill red">Auto-Category &amp; Reports</span>
+            </div>
+          </div>
+          <div class="hero-frame">
+            <img src="assets/mia-hq-hero.jpg" onerror="this.src='deck-assets/mia-hq-hero.jpg'" alt="MIA HQ 2D Pixel Virtual Office" />
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>MIA HQ — Technical &amp; Product Presentation</span>
+        <span>Tekan ← / → untuk navigasi • F untuk Fullscreen • Ctrl+P untuk Export PDF</span>
+      </div>
+    </section>
+
+    <!-- ==================== SLIDE 2: LATAR BELAKANG & SOLUSI ==================== -->
+    <section class="slide" data-title="Masalah & Solusi">
+      <div class="slide-top">
+        <span class="kicker">01 • LATAR BELAKANG &amp; VALUE</span>
+        <span class="slide-num-tag">02 / 10</span>
+      </div>
+      <div class="slide-body">
+        <div>
+          <h2>Mengapa Membangun MIA HQ?</h2>
+          <p class="subtitle">Menjawab bottleneck helpdesk konvensional dengan otomasi AI yang tetap terkendali oleh manusia.</p>
+        </div>
+        <div class="grid-2" style="margin-top:6px;">
+          <div class="card red">
+            <span class="pill red">Tantangan Konvensional</span>
+            <h3>Kendala Operasional CS Saat Ini</h3>
+            <ul>
+              <li><b>Respon lambat di luar jam kerja</b> (malam/akhir pekan) sehingga pengguna menunggu lama.</li>
+              <li><b>Jawaban tidak seragam</b> dan berisiko tidak sesuai SOP terbaru.</li>
+              <li><b>Admin kewalahan</b> menjawab pertanyaan berulang (lupa password, cache, tanya info/data).</li>
+              <li><b>Sulit merekap jenis pengaduan</b>: mana yang murni <i>Bugs</i> sistem, mana <i>Data</i>, mana <i>Human Error</i>.</li>
+              <li><b>Tidak ada visibilitas KPI real-time</b> &amp; rekap laporan harian/mingguan/bulanan.</li>
+            </ul>
+          </div>
+          <div class="card green">
+            <span class="pill green">Solusi MIA HQ</span>
+            <h3>Virtual AI Customer Support Terintegrasi</h3>
+            <ul>
+              <li><b>Respon instan &lt;5 detik (24/7)</b> langsung di WhatsApp dengan konteks 10 pesan terakhir.</li>
+              <li><b>Anti-Halusinasi Mutlak</b>: Claude AI wajib merujuk ke file <code>sop-knowledge-base.md</code>.</li>
+              <li><b>Mampu membaca screenshot error</b> via Claude Vision untuk diagnosa teknis cepat.</li>
+              <li><b>Human-in-the-Loop aman</b>: komplain berat otomatis pause bot &amp; kirim alert WA ke Admin.</li>
+              <li><b>Dashboard 2D Virtual Office</b>: pantau 5 karyawan AI, KPI Meter, kategori tiket, &amp; Report CSV/PDF/WA.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>MIA HQ — Latar Belakang &amp; Solusi</span>
+        <span>Blueprint Tahap 1 – Tahap 6</span>
+      </div>
+    </section>
+
+    <!-- ==================== SLIDE 3: ARSITEKTUR SISTEM ==================== -->
+    <section class="slide" data-title="Arsitektur Sistem">
+      <div class="slide-top">
+        <span class="kicker">02 • ARSITEKTUR END-TO-END</span>
+        <span class="slide-num-tag">03 / 10</span>
+      </div>
+      <div class="slide-body">
+        <div>
+          <h2>Arsitektur 4 Kontainer Docker Terintegrasi</h2>
+          <p class="subtitle">Seluruh komponen berjalan dalam satu <code>docker-compose.yml</code> yang siap jalan lokal maupun VPS $5/bulan.</p>
+        </div>
+        <div class="arch-flow" style="margin-top:8px;">
+          <div class="card green">
+            <span class="pill green">Kanal Masuk</span>
+            <h3>📲 Fonnte WA Gateway</h3>
+            <p>Menerima chat teks &amp; gambar dari WhatsApp pengguna, meneruskan via Webhook HTTPS real-time, dan mengirim balasan.</p>
+          </div>
+          <div class="arch-arrow">⇄</div>
+          <div class="card highlight">
+            <span class="pill purple">Orkestrator</span>
+            <h3>⚡ n8n Workflow Engine</h3>
+            <p>Otak alur 23 node: validasi anti-loop, manajemen memori, cabang Vision, pemanggilan Claude, dan eskalasi admin.</p>
+          </div>
+          <div class="arch-arrow">⇄</div>
+          <div class="card amber">
+            <span class="pill amber">Kecerdasan AI</span>
+            <h3>🤖 Claude Sonnet 4.6</h3>
+            <p>Memproses konteks + SOP + gambar Base64, menghasilkan JSON terstruktur (<i>reply, sentiment, category, escalate</i>).</p>
+          </div>
+          <div class="arch-arrow">⇄</div>
+          <div class="card blue">
+            <span class="pill blue">Data &amp; Visual</span>
+            <h3>🐘 PostgreSQL + Office</h3>
+            <p>Database <code>cs_support</code> menyimpan riwayat &amp; status pause, divisualisasikan real-time di <b>MIA HQ (:3000)</b>.</p>
+          </div>
+        </div>
+        <div class="grid-3" style="margin-top:6px;">
+          <div class="card">
+            <h3>🔒 Keamanan &amp; Stabilitas</h3>
+            <p>Query SQL terparameterisasi (anti SQL-injection), filter anti-infinite-loop, &amp; HTTPS Cloudflare Tunnel.</p>
+          </div>
+          <div class="card">
+            <h3>🔄 Live SOP Sync</h3>
+            <p>Edit <code>sop-knowledge-base.md</code> dari Virtual Office langsung berlaku di chat WA berikutnya tanpa restart.</p>
+          </div>
+          <div class="card">
+            <h3>📊 Telemetry &amp; Audit</h3>
+            <p>3 tabel inti: <code>chat_history</code>, <code>chat_sessions</code>, dan <code>escalation_logs</code> + Execution History visual di n8n.</p>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>MIA HQ — Arsitektur Sistem</span>
+        <span>Docker Compose: ai-cs-postgres • ai-cs-n8n • ai-cs-tunnel • ai-cs-office</span>
+      </div>
+    </section>
+
+    <!-- ==================== SLIDE 4: MODEL ALUR n8n (GAMBAR MODEL) ==================== -->
+    <section class="slide" data-title="Model Alur n8n (Gambar Model)">
+      <div class="slide-top">
+        <span class="kicker">03 • MODEL ALUR KERJA n8n (GAMBAR MODEL)</span>
+        <span class="slide-num-tag">04 / 10</span>
+      </div>
+      <div class="slide-body" style="gap:8px;">
+        <div>
+          <h2 style="margin-bottom:2px;">Model Alur Workflow n8n — 23 Node End-to-End</h2>
+          <p class="subtitle">Menghubungkan Webhook Fonnte, Validasi Anti-Loop, Memori PostgreSQL, Vision, Claude API, Eskalasi, &amp; Perintah Admin.</p>
+        </div>
+        <div class="diagram-frame">
+          <img src="assets/n8n-workflow-model.svg" onerror="this.src='deck-assets/n8n-workflow-model.svg'" alt="Model Alur Workflow n8n 23 Node" />
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>MIA HQ — Model Alur n8n (Visual Blueprint)</span>
+        <span>Hijau: Chat Normal • Kuning: Vision Gambar • Merah: Eskalasi HITL • Biru: Perintah Admin</span>
+      </div>
+    </section>
+
+    <!-- ==================== SLIDE 5: BEDAH MEKANISME INTI n8n ==================== -->
+    <section class="slide" data-title="Mekanisme Inti n8n">
+      <div class="slide-top">
+        <span class="kicker">04 • BEDAH LOGIKA WORKFLOW n8n</span>
+        <span class="slide-num-tag">05 / 10</span>
+      </div>
+      <div class="slide-body">
+        <div>
+          <h2>4 Mekanisme Kunci di Dalam Alur n8n</h2>
+          <p class="subtitle">Dirancang agar hemat token, bebas looping, akurat membaca gambar, dan aman saat menghadapi komplain berat.</p>
+        </div>
+        <div class="grid-2" style="margin-top:6px;">
+          <div class="card green">
+            <span class="pill green">Tahap 3.3 • Guardrail Masuk</span>
+            <h3>1. Validasi &amp; Anti-Infinite-Loop</h3>
+            <p>Node <code>Parse &amp; Validasi Payload</code> otomatis menyaring pesan dari nomor bot sendiri (<code>BOT_WHATSAPP</code>), <code>fromMe: true</code>, grup WhatsApp, dan broadcast agar bot tidak pernah membalas dirinya sendiri.</p>
+          </div>
+          <div class="card blue">
+            <span class="pill blue">Tahap 2.3 • Efisiensi Memori</span>
+            <h3>2. Windowing Memori (10 Pesan)</h3>
+            <p>PostgreSQL hanya mengambil <b>10 pesan terakhir</b> per <code>session_id</code>, menggabungkan chat beruntun dari user agar format role <code>user/assistant</code> selalu valid di Anthropic API sekaligus menghemat biaya token.</p>
+          </div>
+          <div class="card amber">
+            <span class="pill amber">Tahap 4.2 &amp; 4.3 • AI + Vision</span>
+            <h3>3. Claude Vision &amp; Output JSON Ketat</h3>
+            <p>Jika pengguna mengirim screenshot error, n8n mengunduh file gambar → konversi <b>Base64</b> → kirim ke Claude Sonnet 4.6 bersama SOP. Output wajib JSON berisi <code>reply</code>, <code>sentiment</code>, <code>category</code>, dan <code>escalate</code>.</p>
+          </div>
+          <div class="card red">
+            <span class="pill red">Tahap 5 • Human-in-the-Loop</span>
+            <h3>4. Eskalasi 2 Lapis &amp; Kontrol Admin WA</h3>
+            <p>Dipicu oleh <b>keyword darurat</b> atau <b>sentimen negatif/marah</b>. Bot otomatis <b>pause 60 menit</b> di DB &amp; kirim alert ke WA Admin. Admin bisa mengambil alih lalu mengetik <code>/resume &lt;nomor&gt;</code> atau 1-klik di Virtual Office.</p>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>MIA HQ — Bedah Logika Workflow n8n</span>
+        <span>Workflow File: n8n/workflows/ai-cs-whatsapp-workflow.json</span>
+      </div>
+    </section>
+
+    <!-- ==================== SLIDE 6: PENGENALAN 5 KARAKTER KARYAWAN ==================== -->
+    <section class="slide" data-title="Pengenalan Karakter Karyawan AI">
+      <div class="slide-top">
+        <span class="kicker">05 • TIM VIRTUAL AI OFFICE</span>
+        <span class="slide-num-tag">06 / 10</span>
+      </div>
+      <div class="slide-body">
+        <div>
+          <h2>Kenalan dengan 5 Karyawan AI di MIA HQ</h2>
+          <p class="subtitle">Setiap node &amp; modul teknis direpresentasikan sebagai karakter visual di kantor 2D yang bekerja real-time dan memiliki KPI masing-masing.</p>
+        </div>
+        <div class="grid-5" style="margin-top:8px;">
+          <!-- MIA -->
+          <div class="char-card" style="border-color:#60a5fa;">
+            <div class="char-avatar" style="border-color:#34d399;">
+              <svg width="46" height="46" viewBox="0 0 32 32" shape-rendering="crispEdges">
+                <rect x="8" y="4" width="16" height="8" fill="#f2c14e"/>
+                <rect x="9" y="10" width="14" height="10" fill="#f7cfa5"/>
+                <rect x="12" y="14" width="2" height="3" fill="#1a1f2c"/>
+                <rect x="18" y="14" width="2" height="3" fill="#1a1f2c"/>
+                <rect x="7" y="20" width="18" height="10" fill="#3e7bfa"/>
+              </svg>
+            </div>
+            <div class="char-name">MIA</div>
+            <div class="char-role">Lead AI Customer Support</div>
+            <p class="char-desc">Garda depan 24/7 yang membalas chat WA, memandu troubleshooting, dan memberi kategori tiket otomatis.</p>
+            <span class="pill blue">Frontline L1</span>
+          </div>
+
+          <!-- Rei -->
+          <div class="char-card" style="border-color:#fbbf24;">
+            <div class="char-avatar" style="border-color:#fbbf24;">
+              <svg width="46" height="46" viewBox="0 0 32 32" shape-rendering="crispEdges">
+                <rect x="8" y="4" width="16" height="8" fill="#2b2b36"/>
+                <rect x="9" y="10" width="14" height="10" fill="#efc296"/>
+                <rect x="12" y="14" width="2" height="3" fill="#1a1f2c"/>
+                <rect x="18" y="14" width="2" height="3" fill="#1a1f2c"/>
+                <rect x="7" y="20" width="18" height="10" fill="#54657a"/>
+              </svg>
+            </div>
+            <div class="char-name">Rei</div>
+            <div class="char-role">Vision &amp; Bug Analyst</div>
+            <p class="char-desc">Spesialis pembaca lampiran gambar &amp; screenshot error via Claude Vision untuk deteksi kode error teknis.</p>
+            <span class="pill amber">Claude Vision</span>
+          </div>
+
+          <!-- Nalan -->
+          <div class="char-card" style="border-color:#fb7185;">
+            <div class="char-avatar" style="border-color:#fb7185;">
+              <svg width="46" height="46" viewBox="0 0 32 32" shape-rendering="crispEdges">
+                <rect x="8" y="4" width="16" height="8" fill="#7a4424"/>
+                <rect x="9" y="10" width="14" height="10" fill="#f5cba2"/>
+                <rect x="12" y="14" width="2" height="3" fill="#1a1f2c"/>
+                <rect x="18" y="14" width="2" height="3" fill="#1a1f2c"/>
+                <rect x="7" y="20" width="18" height="10" fill="#2e8b57"/>
+              </svg>
+            </div>
+            <div class="char-name">Nalan</div>
+            <div class="char-role">Escalation Monitor</div>
+            <p class="char-desc">Penjaga sentimen &amp; eskalasi: langsung pause bot &amp; kirim alert WA darurat ke admin saat ada komplain berat.</p>
+            <span class="pill red">HITL Guard</span>
+          </div>
+
+          <!-- Aldi -->
+          <div class="char-card" style="border-color:#34d399;">
+            <div class="char-avatar" style="border-color:#60a5fa;">
+              <svg width="46" height="46" viewBox="0 0 32 32" shape-rendering="crispEdges">
+                <rect x="8" y="4" width="16" height="8" fill="#1f1d2b"/>
+                <rect x="9" y="10" width="14" height="10" fill="#c98e63"/>
+                <rect x="12" y="14" width="2" height="3" fill="#1a1f2c"/>
+                <rect x="18" y="14" width="2" height="3" fill="#1a1f2c"/>
+                <rect x="7" y="20" width="18" height="10" fill="#d9534f"/>
+              </svg>
+            </div>
+            <div class="char-name">Aldi</div>
+            <div class="char-role">Memory &amp; DB Keeper</div>
+            <p class="char-desc">Pengelola PostgreSQL <code>cs_support</code> yang menjaga riwayat chat, windowing 10 pesan, dan data sesi.</p>
+            <span class="pill green">PostgreSQL</span>
+          </div>
+
+          <!-- Renal -->
+          <div class="char-card" style="border-color:#a78bfa;">
+            <div class="char-avatar" style="border-color:#a78bfa;">
+              <svg width="46" height="46" viewBox="0 0 32 32" shape-rendering="crispEdges">
+                <rect x="8" y="4" width="16" height="8" fill="#b85028"/>
+                <rect x="9" y="10" width="14" height="10" fill="#f2c59b"/>
+                <rect x="12" y="14" width="2" height="3" fill="#1a1f2c"/>
+                <rect x="18" y="14" width="2" height="3" fill="#1a1f2c"/>
+                <rect x="7" y="20" width="18" height="10" fill="#7a4de8"/>
+              </svg>
+            </div>
+            <div class="char-name">Renal</div>
+            <div class="char-role">Knowledge Base Curator</div>
+            <p class="char-desc">Penjaga <code>sop-knowledge-base.md</code> sebagai rujukan mutlak anti-halusinasi yang sinkron real-time.</p>
+            <span class="pill purple">SOP &amp; FAQ</span>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>MIA HQ — Pengenalan 5 Karakter Karyawan AI</span>
+        <span>Interaktif di Virtual Office (http://localhost:3000) — bisa disapa langsung via Chat Agen</span>
+      </div>
+    </section>
+
+    <!-- ==================== SLIDE 7: DETAIL TUGAS & KPI (MIA, REI, NALAN) ==================== -->
+    <section class="slide" data-title="Detail Tugas: MIA, Rei, Nalan">
+      <div class="slide-top">
+        <span class="kicker">06 • PROFIL TUGAS &amp; KPI (FRONTLINE SQUAD)</span>
+        <span class="slide-num-tag">07 / 10</span>
+      </div>
+      <div class="slide-body">
+        <div>
+          <h2>Tugas Utama &amp; Indikator KPI: MIA, Rei, dan Nalan</h2>
+          <p class="subtitle">Tiga karakter yang langsung berinteraksi dengan tiket masuk, screenshot error, dan eskalasi pengguna.</p>
+        </div>
+        <div class="grid-3" style="margin-top:6px;">
+          <!-- MIA -->
+          <div class="card blue">
+            <div class="profile-header">
+              <div class="profile-avatar-sm" style="border-color:#34d399;">
+                <svg width="34" height="34" viewBox="0 0 32 32" shape-rendering="crispEdges">
+                  <rect x="8" y="4" width="16" height="8" fill="#f2c14e"/>
+                  <rect x="9" y="10" width="14" height="10" fill="#f7cfa5"/>
+                  <rect x="12" y="14" width="2" height="3" fill="#1a1f2c"/>
+                  <rect x="18" y="14" width="2" height="3" fill="#1a1f2c"/>
+                  <rect x="7" y="20" width="18" height="10" fill="#3e7bfa"/>
+                </svg>
+              </div>
+              <div>
+                <h3>MIA</h3>
+                <span class="pill blue">Lead AI Customer Support</span>
+              </div>
+            </div>
+            <ul>
+              <li>Menjawab seluruh pertanyaan &amp; troubleshooting Level 1 via WhatsApp 24/7.</li>
+              <li>Mengkategorikan tiap pengaduan otomatis: <b>Bugs</b>, <b>Data</b>, atau <b>Human Error</b>.</li>
+              <li>Menjaga gaya bahasa ramah, terstruktur, dan patuh penuh pada SOP.</li>
+            </ul>
+            <div style="margin-top:auto;">
+              <div style="font-size:11px; color:#8ee6ff; font-weight:700;">KPI: CSAT Sentimen Baik &amp; Response Coverage</div>
+              <div class="kpi-mini-bar"><div class="kpi-mini-fill" style="width:85%;"></div></div>
+            </div>
+          </div>
+
+          <!-- Rei -->
+          <div class="card amber">
+            <div class="profile-header">
+              <div class="profile-avatar-sm" style="border-color:#fbbf24;">
+                <svg width="34" height="34" viewBox="0 0 32 32" shape-rendering="crispEdges">
+                  <rect x="8" y="4" width="16" height="8" fill="#2b2b36"/>
+                  <rect x="9" y="10" width="14" height="10" fill="#efc296"/>
+                  <rect x="12" y="14" width="2" height="3" fill="#1a1f2c"/>
+                  <rect x="18" y="14" width="2" height="3" fill="#1a1f2c"/>
+                  <rect x="7" y="20" width="18" height="10" fill="#54657a"/>
+                </svg>
+              </div>
+              <div>
+                <h3>Rei</h3>
+                <span class="pill amber">Vision &amp; Bug Analyst</span>
+              </div>
+            </div>
+            <ul>
+              <li>Aktif otomatis saat pengguna melampirkan gambar/screenshot di WhatsApp.</li>
+              <li>Mengunduh media Fonnte → Base64 → membaca pesan error (<code>403/404/500</code>) via Claude Vision.</li>
+              <li>Membedakan kendala koneksi/form vs bug server yang butuh eskalasi teknis.</li>
+            </ul>
+            <div style="margin-top:auto;">
+              <div style="font-size:11px; color:#fde68a; font-weight:700;">KPI: Jumlah Gambar/Screenshot Teranalisa</div>
+              <div class="kpi-mini-bar"><div class="kpi-mini-fill" style="width:75%; background:#fbbf24;"></div></div>
+            </div>
+          </div>
+
+          <!-- Nalan -->
+          <div class="card red">
+            <div class="profile-header">
+              <div class="profile-avatar-sm" style="border-color:#fb7185;">
+                <svg width="34" height="34" viewBox="0 0 32 32" shape-rendering="crispEdges">
+                  <rect x="8" y="4" width="16" height="8" fill="#7a4424"/>
+                  <rect x="9" y="10" width="14" height="10" fill="#f5cba2"/>
+                  <rect x="12" y="14" width="2" height="3" fill="#1a1f2c"/>
+                  <rect x="18" y="14" width="2" height="3" fill="#1a1f2c"/>
+                  <rect x="7" y="20" width="18" height="10" fill="#2e8b57"/>
+                </svg>
+              </div>
+              <div>
+                <h3>Nalan</h3>
+                <span class="pill red">Escalation Monitor</span>
+              </div>
+            </div>
+            <ul>
+              <li>Mendeteksi emosi marah, komplain keras, atau permintaan bicara dengan manusia.</li>
+              <li>Menghentikan bot sementara (<b>pause 60 menit</b>) agar admin manusia bisa masuk.</li>
+              <li>Mengirim <b>Notifikasi WA Darurat</b> berisi kategori, alasan, &amp; perintah <code>/resume</code>.</li>
+            </ul>
+            <div style="margin-top:auto;">
+              <div style="font-size:11px; color:#fda4af; font-weight:700;">KPI: Rasio Eskalasi Terselesaikan (Resolved)</div>
+              <div class="kpi-mini-bar"><div class="kpi-mini-fill" style="width:80%; background:#fb7185;"></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>MIA HQ — Frontline &amp; Escalation Squad</span>
+        <span>Semua aktivitas tercatat real-time di tab 🏆 KPI Meter</span>
+      </div>
+    </section>
+
+    <!-- ==================== SLIDE 8: DETAIL TUGAS & KPI (ALDI & RENAL) ==================== -->
+    <section class="slide" data-title="Detail Tugas: Aldi & Renal">
+      <div class="slide-top">
+        <span class="kicker">07 • PROFIL TUGAS &amp; KPI (DATA &amp; KNOWLEDGE SQUAD)</span>
+        <span class="slide-num-tag">08 / 10</span>
+      </div>
+      <div class="slide-body">
+        <div>
+          <h2>Tugas Utama &amp; Indikator KPI: Aldi dan Renal</h2>
+          <p class="subtitle">Dua pilar backend yang menjaga ingatan percakapan tetap efisien dan memastikan AI tidak pernah berhalusinasi.</p>
+        </div>
+        <div class="grid-2" style="margin-top:6px;">
+          <!-- Aldi -->
+          <div class="card green">
+            <div class="profile-header">
+              <div class="profile-avatar-sm" style="border-color:#60a5fa;">
+                <svg width="34" height="34" viewBox="0 0 32 32" shape-rendering="crispEdges">
+                  <rect x="8" y="4" width="16" height="8" fill="#1f1d2b"/>
+                  <rect x="9" y="10" width="14" height="10" fill="#c98e63"/>
+                  <rect x="12" y="14" width="2" height="3" fill="#1a1f2c"/>
+                  <rect x="18" y="14" width="2" height="3" fill="#1a1f2c"/>
+                  <rect x="7" y="20" width="18" height="10" fill="#d9534f"/>
+                </svg>
+              </div>
+              <div>
+                <h3>Aldi — Memory &amp; DB Keeper</h3>
+                <span class="pill green">PostgreSQL cs_support</span>
+              </div>
+            </div>
+            <ul>
+              <li>Mencatat setiap pesan masuk (user), balasan AI (MIA), dan balasan manual admin ke tabel <code>chat_history</code>.</li>
+              <li>Mengatur status sesi aktif &amp; pause bot di <code>chat_sessions</code> serta audit jejak di <code>escalation_logs</code>.</li>
+              <li>Menjalankan <b>Windowing 10 pesan terakhir</b> sehingga AI selalu ingat konteks obrolan tanpa boros token.</li>
+              <li>Menyuplai data live untuk KPI Meter, Analytics, dan Laporan Daily/Weekly/Monthly.</li>
+            </ul>
+            <div style="margin-top:auto;">
+              <div style="font-size:11px; color:#6ee7b7; font-weight:700;">KPI: Total Pesan Terindeks, Sesi Aktif &amp; DB Health (100%)</div>
+              <div class="kpi-mini-bar"><div class="kpi-mini-fill" style="width:100%;"></div></div>
+            </div>
+          </div>
+
+          <!-- Renal -->
+          <div class="card highlight">
+            <div class="profile-header">
+              <div class="profile-avatar-sm" style="border-color:#a78bfa;">
+                <svg width="34" height="34" viewBox="0 0 32 32" shape-rendering="crispEdges">
+                  <rect x="8" y="4" width="16" height="8" fill="#b85028"/>
+                  <rect x="9" y="10" width="14" height="10" fill="#f2c59b"/>
+                  <rect x="12" y="14" width="2" height="3" fill="#1a1f2c"/>
+                  <rect x="18" y="14" width="2" height="3" fill="#1a1f2c"/>
+                  <rect x="7" y="20" width="18" height="10" fill="#7a4de8"/>
+                </svg>
+              </div>
+              <div>
+                <h3>Renal — Knowledge Base Curator</h3>
+                <span class="pill purple">Single Source of Truth</span>
+              </div>
+            </div>
+            <ul>
+              <li>Mengelola <code>sop-knowledge-base.md</code> berisi profil layanan, panduan troubleshooting L1, SOP pelaporan bug, SLA, FAQ, dan kriteria eskalasi.</li>
+              <li>Disuntikkan langsung ke <b>System Prompt Guardrails</b> Claude sebagai rujukan mutlak anti-halusinasi.</li>
+              <li>Dapat diperbarui langsung dari tab <b>📚 Knowledge Base</b> di Virtual Office — <b>langsung aktif tanpa restart server</b>.</li>
+              <li>Memantau kelengkapan bab SOP, jumlah FAQ, dan waktu pembaruan terakhir.</li>
+            </ul>
+            <div style="margin-top:auto;">
+              <div style="font-size:11px; color:#d8b4fe; font-weight:700;">KPI: SOP Readiness Score (Bab SOP + FAQ + Cakupan Kata)</div>
+              <div class="kpi-mini-bar"><div class="kpi-mini-fill" style="width:100%; background:#a78bfa;"></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>MIA HQ — Memory &amp; Knowledge Squad</span>
+        <span>Fondasi keandalan data &amp; akurasi jawaban anti-halusinasi</span>
+      </div>
+    </section>
+
+    <!-- ==================== SLIDE 9: AUTO-KATEGORI, KPI & REPORTING ==================== -->
+    <section class="slide" data-title="Auto-Kategori, KPI & Reporting">
+      <div class="slide-top">
+        <span class="kicker">08 • INTELIJEN OPERASIONAL &amp; REPORTING</span>
+        <span class="slide-num-tag">09 / 10</span>
+      </div>
+      <div class="slide-body">
+        <div>
+          <h2>Auto-Kategorisasi Pengaduan, KPI Meter &amp; Laporan Manajemen</h2>
+          <p class="subtitle">Mengubah percakapan WhatsApp mentah menjadi data terstruktur siap ambil keputusan.</p>
+        </div>
+        <div class="grid-3" style="margin-top:6px;">
+          <div class="card red">
+            <span class="pill red">Kategori 1</span>
+            <h3>🐛 Bugs / Error Sistem</h3>
+            <p>Crash aplikasi, layar putih, server error <code>500/502/503</code>, fitur tidak berjalan, gagal sinkronisasi, atau screenshot error teknis.</p>
+          </div>
+          <div class="card blue">
+            <span class="pill blue">Kategori 2</span>
+            <h3>📊 Data</h3>
+            <p>Pertanyaan informasi umum, cek data/status, tanya jam operasional, FAQ, atau permintaan panduan tanpa kendala teknis.</p>
+          </div>
+          <div class="card amber">
+            <span class="pill amber">Kategori 3</span>
+            <h3>🙋 Human Error</h3>
+            <p>Lupa password, salah input email/OTP, salah langkah penggunaan, lupa clear cache/update aplikasi, atau izin notifikasi mati.</p>
+          </div>
+        </div>
+        <div class="grid-2" style="margin-top:4px;">
+          <div class="card green">
+            <h3>🏆 KPI Meter &amp; Log Aktivitas Real-Time</h3>
+            <p>Setiap karakter (<b>MIA, Rei, Nalan, Aldi, Renal</b>) memiliki progress bar KPI 0–100% langsung di peta kantor 2D maupun tab khusus <b>KPI Meter</b> lengkap dengan timeline "Yang Sudah Dikerjakan".</p>
+          </div>
+          <div class="card highlight">
+            <h3>📑 Laporan Daily, Weekly, &amp; Monthly</h3>
+            <p>Rekap otomatis berbasis zona waktu <b>WIB</b> dilengkapi tren per-jam/per-hari dan 3 aksi 1-klik: <b>⬇️ Export CSV (Excel)</b>, <b>🖨️ Print / Save PDF</b>, dan <b>📲 Kirim Ringkasan ke WA Admin</b>.</p>
+          </div>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>MIA HQ — Kategori Otomatis, KPI &amp; Reporting</span>
+        <span>Tersedia langsung di http://localhost:3000 (Tab Analytics, KPI Meter, &amp; Reports)</span>
+      </div>
+    </section>
+
+    <!-- ==================== SLIDE 10: LIVE DEMO & ROADMAP ==================== -->
+    <section class="slide" data-title="Live Demo & Roadmap">
+      <div class="slide-top">
+        <span class="kicker">09 • LIVE DEMO &amp; LANGKAH SELANJUTNYA</span>
+        <span class="slide-num-tag">10 / 10</span>
+      </div>
+      <div class="slide-body">
+        <div>
+          <h2>Alur Live Demo &amp; Roadmap Menuju Produksi</h2>
+          <p class="subtitle">Sistem sudah berjalan penuh secara live — siap didemokan langsung dari WhatsApp ke Virtual Office.</p>
+        </div>
+        <div class="grid-2" style="margin-top:8px;">
+          <div class="card highlight">
+            <span class="pill purple">Skenario Live Demo (5 Menit)</span>
+            <h3>Yang Akan Kita Tunjukkan Sekarang</h3>
+            <ul>
+              <li><b>Demo 1 — Chat Troubleshooting WA</b>: Kirim pertanyaan lupa password → MIA membalas &lt;5 detik &amp; ditandai kategori <b>🙋 Human Error</b>.</li>
+              <li><b>Demo 2 — Claude Vision (Rei)</b>: Kirim screenshot error → Rei menganalisa isi gambar &amp; memberi kategori <b>🐛 Bugs</b>.</li>
+              <li><b>Demo 3 — Eskalasi HITL (Nalan)</b>: Minta bicara admin → bot pause otomatis, alert masuk WA Admin, lalu balas manual atau <code>/resume</code>.</li>
+              <li><b>Demo 4 — Virtual Office &amp; Reports</b>: Jalan-jalan di kantor 2D, cek <b>KPI Meter</b>, dan export <b>Daily/Weekly/Monthly Report</b>.</li>
+            </ul>
+          </div>
+          <div class="card green">
+            <span class="pill green">Roadmap Produksi</span>
+            <h3>Langkah Go-Live 24/7</h3>
+            <ul>
+              <li><b>Fase 1 (Selesai)</b>: Prototype lokal penuh (Docker + n8n + Claude + Fonnte + PostgreSQL + Virtual Office + Reports).</li>
+              <li><b>Fase 2 (Go-Live)</b>: Deploy stack <code>docker-compose.yml</code> ke VPS ($5/bulan) + domain HTTPS permanen.</li>
+              <li><b>Fase 3 (Enhancement)</b>: Survey CSAT rating 1–5 bintang asli pelanggan + auto-kirim Report terjadwal ke WA Manajemen.</li>
+              <li><b>Fase 4 (Scale)</b>: Integrasi tiket Jira/Ticketing internal &amp; multi-channel (Instagram / Webchat).</li>
+            </ul>
+          </div>
+        </div>
+        <div style="text-align:center; margin-top:6px;">
+          <span class="pill green" style="font-size:12px; padding:6px 16px;">Terima Kasih! — Siap Masuk Sesi Live Demo MIA HQ 🚀</span>
+        </div>
+      </div>
+      <div class="slide-footer">
+        <span>MIA HQ — Virtual AI Customer Support System</span>
+        <span>Office: http://localhost:3000 • n8n: http://localhost:5678</span>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- BOTTOM PRESENTATION TOOLBAR -->
+  <footer class="deck-controls">
+    <div class="ctrl-group">
+      <button class="ctrl-btn" id="prevBtn">← Prev</button>
+      <span class="counter-text" id="slideCounter">01 / 10</span>
+      <button class="ctrl-btn primary" id="nextBtn">Next →</button>
+    </div>
+
+    <div class="progress-track">
+      <div class="progress-fill" id="progressFill" style="width: 10%;"></div>
+    </div>
+
+    <div class="ctrl-group">
+      <button class="ctrl-btn" id="fsBtn" title="Shortcut: F">⛶ Fullscreen</button>
+      <button class="ctrl-btn" id="pdfBtn" title="Simpan sebagai PDF 16:9">🖨️ Save PDF</button>
+      <a class="ctrl-btn primary" href="http://localhost:3000" target="_blank" style="text-decoration:none;">🏢 Live Office</a>
+    </div>
+  </footer>
+
+  <script>
+    const slides = Array.from(document.querySelectorAll('.slide'));
+    let current = 0;
+
+    const counterEl = document.getElementById('slideCounter');
+    const progressEl = document.getElementById('progressFill');
+
+    function showSlide(idx) {
+      current = Math.max(0, Math.min(slides.length - 1, idx));
+      slides.forEach((s, i) => s.classList.toggle('active', i === current));
+      const pad = (n) => String(n).padStart(2, '0');
+      counterEl.textContent = `${pad(current + 1)} / ${pad(slides.length)}`;
+      progressEl.style.width = `${((current + 1) / slides.length) * 100}%`;
+      window.location.hash = `slide-${current + 1}`;
+    }
+
+    document.getElementById('prevBtn').addEventListener('click', () => showSlide(current - 1));
+    document.getElementById('nextBtn').addEventListener('click', () => showSlide(current + 1));
+    document.getElementById('pdfBtn').addEventListener('click', () => window.print());
+    document.getElementById('fsBtn').addEventListener('click', () => {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+      else document.exitFullscreen?.();
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') {
+        e.preventDefault();
+        showSlide(current + 1);
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault();
+        showSlide(current - 1);
+      } else if (e.key.toLowerCase() === 'f') {
+        if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+        else document.exitFullscreen?.();
+      } else if (e.key === 'Home') {
+        showSlide(0);
+      } else if (e.key === 'End') {
+        showSlide(slides.length - 1);
+      }
+    });
+
+    // Support direct hash navigation (#slide-4)
+    const hashMatch = window.location.hash.match(/slide-(\d+)/);
+    if (hashMatch) showSlide(Number(hashMatch[1]) - 1);
+  </script>
+</body>
+</html>

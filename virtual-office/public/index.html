@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MIA HQ — Virtual AI Customer Support Office</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- TOP HEADER BAR -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand-logo" id="brandLogo">MIA HQ</div>
+        <div class="metric-pill" title="Total Pesan Hari Ini / Total Pesan">
+          <span class="gem">💎</span>
+          <span id="metricMessages">0 / 0</span>
+        </div>
+        <div class="metric-pill alert-pill" id="escalationPill" title="Sesi Eskalasi Aktif">
+          <span>🚨</span>
+          <span id="metricEscalations">0</span>
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <select id="deptSelect" class="pixel-select">
+          <option value="cs">Customer Support HQ</option>
+          <option value="vision">Vision &amp; Bug Desk</option>
+          <option value="escalations">Escalation Watch</option>
+        </select>
+      </div>
+
+      <div class="topbar-right">
+        <div class="agent-badge" id="activeAgentBadge">
+          <div class="avatar-circle" id="headerAvatar">M</div>
+          <div class="agent-meta">
+            <div class="agent-name" id="headerAgentName">MIA</div>
+            <div class="agent-role" id="headerAgentRole">Lead AI Customer Support</div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- MAIN BODY -->
+    <div class="workspace">
+      <!-- LEFT SIDEBAR -->
+      <aside class="sidebar">
+        <nav class="nav-list">
+          <button class="nav-item active" data-tab="office">
+            <span class="nav-icon">🏢</span>
+            <span>Office HQ</span>
+          </button>
+          <button class="nav-item" data-tab="agents">
+            <span class="nav-icon">🤖</span>
+            <span>AI Agents</span>
+          </button>
+          <button class="nav-item" data-tab="kpi">
+            <span class="nav-icon">🏆</span>
+            <span>KPI Meter</span>
+          </button>
+          <button class="nav-item" data-tab="chats">
+            <span class="nav-icon">💬</span>
+            <span>WA Chats</span>
+            <span class="badge" id="navChatCount">0</span>
+          </button>
+          <button class="nav-item" data-tab="escalations">
+            <span class="nav-icon">🚨</span>
+            <span>Escalations</span>
+            <span class="badge danger" id="navEscCount">0</span>
+          </button>
+          <button class="nav-item" data-tab="kb">
+            <span class="nav-icon">📚</span>
+            <span>Knowledge Base</span>
+          </button>
+          <button class="nav-item" data-tab="analytics">
+            <span class="nav-icon">📊</span>
+            <span>Analytics</span>
+          </button>
+          <button class="nav-item" data-tab="reports">
+            <span class="nav-icon">📑</span>
+            <span>Reports</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <a class="nav-item link-item" href="/deck.html" target="_blank" rel="noopener">
+            <span class="nav-icon">📽️</span>
+            <span>Pitch Deck</span>
+          </a>
+          <a class="nav-item link-item" href="http://localhost:5678" target="_blank" rel="noopener">
+            <span class="nav-icon">⚡</span>
+            <span>Open n8n</span>
+          </a>
+          <div class="hint-box">
+            Gunakan <b>WASD / Panah</b> atau <b>klik lantai</b> untuk jalan di kantor &amp; sapa agen AI!
+          </div>
+        </div>
+      </aside>
+
+      <!-- CENTER STAGE -->
+      <main class="center-stage">
+        <!-- TAB 1: 2D PIXEL OFFICE HQ -->
+        <section class="tab-panel active" id="tab-office">
+          <div class="canvas-wrapper">
+            <canvas id="officeCanvas" width="840" height="520"></canvas>
+            <div class="canvas-controls-hint">
+              WASD / Arrow / Click lantai untuk jalan • Klik agen untuk chat
+            </div>
+          </div>
+
+          <div class="bottom-hud">
+            <div class="energy-block">
+              <div class="hud-label-row">
+                <span class="pixel-label" id="hudKpiTitle">KPI — MIA</span>
+                <span class="pixel-value" id="energyValue">0%</span>
+              </div>
+              <div class="energy-bar-outer">
+                <div class="energy-bar-inner" id="energyBar" style="width: 0%"></div>
+              </div>
+              <div class="hud-summary" id="hudKpiSummary">Klik agen di peta kantor untuk melihat KPI &amp; aktivitasnya.</div>
+            </div>
+            <div class="working-block">
+              <div class="pixel-label">Working Agents</div>
+              <div class="pixel-big-value" id="workingAgentsValue">0/5</div>
+              <button class="pixel-btn small" style="margin-top:6px;" id="openKpiTabBtn">🏆 Detail KPI</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 1B: KPI METER & ACTIVITY LOG PER KARYAWAN -->
+        <section class="tab-panel" id="tab-kpi">
+          <div class="panel-header">
+            <h2>🏆 KPI Meter &amp; Log Aktivitas Karyawan AI</h2>
+            <div class="btn-row">
+              <select id="kpiFilterSelect" class="pixel-select small">
+                <option value="all">Semua Karyawan (5)</option>
+                <option value="mia">MIA — Lead CS</option>
+                <option value="raka">Rei — Vision &amp; Bug</option>
+                <option value="dina">Nalan — Escalation</option>
+                <option value="budi">Aldi — Memory &amp; DB</option>
+                <option value="sari">Renal — Knowledge Base</option>
+              </select>
+              <button class="pixel-btn small" id="refreshKpiBtn">↻ Refresh</button>
+            </div>
+          </div>
+          <div class="kpi-list" id="kpiList"></div>
+        </section>
+
+        <!-- TAB 2: AI AGENTS DIRECTORY -->
+        <section class="tab-panel" id="tab-agents">
+          <div class="panel-header">
+            <h2>🤖 AI Support Squad</h2>
+            <span class="sub-tag" id="modelBadge">Model: claude-sonnet-4-6</span>
+          </div>
+          <div class="cards-grid" id="agentsGrid"></div>
+        </section>
+
+        <!-- TAB 3: LIVE WHATSAPP SESSIONS -->
+        <section class="tab-panel" id="tab-chats">
+          <div class="panel-header">
+            <h2>💬 Live WhatsApp Sessions</h2>
+            <div class="btn-row">
+              <select id="chatCategoryFilter" class="pixel-select small">
+                <option value="all">Semua Kategori</option>
+                <option value="bug">🐛 Bugs</option>
+                <option value="nanya_data">📊 Data</option>
+                <option value="human_error">🙋 Human Error</option>
+                <option value="umum">💬 Umum</option>
+              </select>
+              <button class="pixel-btn small" id="refreshChatsBtn">↻ Refresh</button>
+            </div>
+          </div>
+          <div class="sessions-list" id="sessionsList">
+            <div class="empty-state">Belum ada percakapan WhatsApp tercatat.</div>
+          </div>
+        </section>
+
+        <!-- TAB 4: ESCALATIONS (HUMAN-IN-THE-LOOP) -->
+        <section class="tab-panel" id="tab-escalations">
+          <div class="panel-header">
+            <h2>🚨 Human-in-the-Loop Queue</h2>
+            <button class="pixel-btn" id="refreshEscBtn">↻ Refresh</button>
+          </div>
+          <div class="sessions-list" id="escalationsList">
+            <div class="empty-state">Tidak ada eskalasi aktif — semua ditangani AI dengan lancar!</div>
+          </div>
+        </section>
+
+        <!-- TAB 5: KNOWLEDGE BASE EDITOR -->
+        <section class="tab-panel" id="tab-kb">
+          <div class="panel-header">
+            <h2>📚 SOP &amp; Knowledge Base (Live Sync)</h2>
+            <div class="btn-row">
+              <span id="kbSaveStatus" class="status-msg"></span>
+              <button class="pixel-btn primary" id="saveKbBtn">💾 Simpan SOP</button>
+            </div>
+          </div>
+          <textarea id="kbEditor" class="kb-editor" spellcheck="false"></textarea>
+        </section>
+
+        <!-- TAB 6: ANALYTICS -->
+        <section class="tab-panel" id="tab-analytics">
+          <div class="panel-header">
+            <h2>📊 Support Telemetry &amp; Kategori Pengaduan</h2>
+            <select id="analyticsCategoryFilter" class="pixel-select small">
+              <option value="all">Semua Kategori</option>
+              <option value="bug">🐛 Bugs</option>
+              <option value="nanya_data">📊 Data</option>
+              <option value="human_error">🙋 Human Error</option>
+              <option value="umum">💬 Umum</option>
+            </select>
+          </div>
+          <div class="stats-grid" id="analyticsCards"></div>
+          <h3 class="section-subtitle">Rekap Pengaduan Berdasarkan Kategori</h3>
+          <div class="activity-feed" id="activityFeed"></div>
+        </section>
+
+        <!-- TAB 7: DAILY / WEEKLY / MONTHLY REPORTS -->
+        <section class="tab-panel" id="tab-reports">
+          <div class="panel-header report-toolbar">
+            <h2>📑 Customer Support Reports</h2>
+            <div class="btn-row" style="flex-wrap:wrap;">
+              <div class="period-switch">
+                <button class="pixel-btn small primary" data-period="daily">📅 Daily</button>
+                <button class="pixel-btn small" data-period="weekly">📆 Weekly</button>
+                <button class="pixel-btn small" data-period="monthly">🗓️ Monthly</button>
+              </div>
+              <input type="date" id="reportDateInput" class="pixel-date" />
+              <button class="pixel-btn small" id="exportCsvBtn">⬇️ CSV (Excel)</button>
+              <button class="pixel-btn small" id="printReportBtn">🖨️ Print / PDF</button>
+              <button class="pixel-btn small primary" id="sendWaReportBtn">📲 Kirim ke WA</button>
+            </div>
+          </div>
+          <div id="reportStatusMsg" class="status-msg" style="margin-bottom:8px;"></div>
+          <div class="report-sheet" id="reportContainer">
+            <div class="empty-state">Memuat laporan...</div>
+          </div>
+        </section>
+      </main>
+
+      <!-- RIGHT PANEL: DUAL-MODE CHAT (AGENT CHAT / LIVE WA SESSION) -->
+      <aside class="right-panel">
+        <div class="chat-mode-tabs">
+          <button class="mode-tab active" data-mode="agent">🤖 Chat Agen</button>
+          <button class="mode-tab" data-mode="whatsapp">📱 Live WA</button>
+        </div>
+
+        <!-- WhatsApp Session Selector, Manual Escalation & Pause Control (only in WA mode) -->
+        <div class="wa-session-bar hidden" id="waSessionBar">
+          <select id="waSessionSelect" class="pixel-select small"></select>
+          <button class="pixel-btn danger small" id="manualEscalateBtn" title="Eskalasi manual ke Admin / Tim Teknis">🚨 Eskalasi</button>
+          <button class="pixel-btn small" id="togglePauseBtn">⏸ Pause AI</button>
+        </div>
+
+        <div class="chat-messages" id="chatMessages">
+          <div class="msg assistant">
+            <div class="msg-sender">MIA</div>
+            <div class="msg-text">Halo! Saya MIA, Virtual AI Customer Support HQ Anda. Klik agen di peta kantor atau ketik pesan di bawah untuk tes langsung, atau pindah ke tab <b>Live WA</b> untuk memantau &amp; membalas WhatsApp pelanggan!</div>
+          </div>
+        </div>
+
+        <form class="chat-input-area" id="chatForm">
+          <textarea id="chatInput" rows="2" placeholder="Ketik pesan untuk MIA..."></textarea>
+          <div class="chat-actions">
+            <span class="chat-mode-hint" id="chatModeHint">Mode: Simulasi AI (Claude)</span>
+            <button type="submit" class="pixel-btn primary send-btn" id="sendBtn">➤</button>
+          </div>
+        </form>
+      </aside>
+    </div>
+  </div>
+
+  <!-- MODAL ESKALASI MANUAL -->
+  <div class="modal-backdrop hidden" id="escalateModal">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>🚨 Eskalasi Manual ke Admin / Tim Teknis</h3>
+        <button class="pixel-btn small" id="closeEscModalBtn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-target" id="escModalTarget">Target: -</div>
+        <label class="modal-label">Pilih cepat atau tulis alasan eskalasi:</label>
+        <div class="chip-row" id="escReasonChips">
+          <button type="button" class="chip-btn" data-reason="Bug sistem butuh pengecekan Tim Teknis">🐛 Bug Teknis</button>
+          <button type="button" class="chip-btn" data-reason="Kendala akun butuh verifikasi manual Admin">🔐 Verifikasi Akun</button>
+          <button type="button" class="chip-btn" data-reason="Komplain prioritas butuh penanganan Admin">🔥 Komplain Prioritas</button>
+        </div>
+        <textarea id="escReasonInput" class="modal-textarea" rows="3" placeholder="Contoh: Pengguna mengalami error 500 berulang, perlu dicek tim backend..."></textarea>
+        <label class="modal-check"><input type="checkbox" id="escNotifyAdmin" checked /> Kirim notifikasi WA darurat ke Admin</label>
+        <label class="modal-check"><input type="checkbox" id="escNotifyCustomer" checked /> Kirim pesan pengalihan sopan ke WA Customer</label>
+        <div id="escModalStatus" class="status-msg"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="pixel-btn" id="cancelEscModalBtn">Batal</button>
+        <button class="pixel-btn danger" id="confirmEscModalBtn">🚨 Konfirmasi Eskalasi</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/pixel-office.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

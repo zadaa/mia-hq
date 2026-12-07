@@ -1,0 +1,154 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ai-cs-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-n8n_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme_strong_password}
+      POSTGRES_DB: ${POSTGRES_DB:-n8n}
+      TZ: ${GENERIC_TIMEZONE:-Asia/Jakarta}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/01-init-cs-memory.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-n8n_admin} -d ${POSTGRES_DB:-n8n}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ai-cs-net
+
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: ai-cs-n8n
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${N8N_PORT:-5678}:5678"
+    environment:
+      # --- Database n8n ---
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: ${POSTGRES_DB:-n8n}
+      DB_POSTGRESDB_USER: ${POSTGRES_USER:-n8n_admin}
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD:-changeme_strong_password}
+
+      # --- Konfigurasi Server & Webhook ---
+      N8N_HOST: ${N8N_HOST:-localhost}
+      N8N_PORT: 5678
+      N8N_PROTOCOL: ${N8N_PROTOCOL:-http}
+      WEBHOOK_URL: ${WEBHOOK_URL:-http://localhost:5678/}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-change_this_to_a_32_char_secret_key}
+      N8N_PROXY_HOPS: "1"
+      GENERIC_TIMEZONE: ${GENERIC_TIMEZONE:-Asia/Jakarta}
+      TZ: ${GENERIC_TIMEZONE:-Asia/Jakarta}
+
+      # --- Izinkan Workflow membaca ENV & Knowledge Base lokal ---
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      NODE_FUNCTION_ALLOW_BUILTIN: "fs,path"
+      N8N_EXECUTIONS_DATA_PRUNE: "true"
+      N8N_EXECUTIONS_DATA_MAX_AGE: "168"
+
+      # --- Variabel Aplikasi AI CS (diakses via $env di n8n) ---
+      FONNTE_TOKEN: ${FONNTE_TOKEN}
+      BOT_WHATSAPP: ${BOT_WHATSAPP}
+      ADMIN_WHATSAPP: ${ADMIN_WHATSAPP}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-4-6}
+      CLAUDE_MAX_TOKENS: ${CLAUDE_MAX_TOKENS:-1024}
+      MEMORY_WINDOW_SIZE: ${MEMORY_WINDOW_SIZE:-10}
+      ESCALATION_PAUSE_MINUTES: ${ESCALATION_PAUSE_MINUTES:-60}
+      BRAND_NAME: ${BRAND_NAME:-MIA}
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./knowledge-base:/data/knowledge-base:ro
+    networks:
+      - ai-cs-net
+
+  # 2D Pixel-Art Virtual AI Office Dashboard (http://localhost:3000)
+  virtual-office:
+    build:
+      context: ./virtual-office
+    container_name: ai-cs-office
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${OFFICE_PORT:-3000}:3000"
+    environment:
+      PORT: 3000
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: ${CS_MEMORY_DB:-cs_support}
+      PGUSER: ${POSTGRES_USER:-n8n_admin}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-changeme_strong_password}
+      BRAND_NAME: ${BRAND_NAME:-MIA}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-4-6}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      FONNTE_TOKEN: ${FONNTE_TOKEN}
+      ADMIN_WHATSAPP: ${ADMIN_WHATSAPP}
+      KB_PATH: /data/knowledge-base/sop-knowledge-base.md
+      TZ: ${GENERIC_TIMEZONE:-Asia/Jakarta}
+    volumes:
+      - ./knowledge-base:/data/knowledge-base
+    networks:
+      - ai-cs-net
+
+  # Opsional untuk development lokal: jalankan `docker compose --profile tunnel up -d`
+  # untuk mendapatkan URL HTTPS publik sementara (berubah tiap restart).
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: ai-cs-tunnel
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    depends_on:
+      - n8n
+    command: tunnel --no-autoupdate --url http://n8n:5678
+    networks:
+      - ai-cs-net
+
+  # URL HTTPS Statis Permanen via Cloudflare Named Tunnel (Zero Trust)
+  # Isi CLOUDFLARE_TUNNEL_TOKEN & WEBHOOK_URL di .env, lalu jalankan:
+  # docker compose --profile static up -d
+  cloudflared-static:
+    image: cloudflare/cloudflared:latest
+    container_name: ai-cs-static-tunnel
+    profiles: ["static"]
+    restart: unless-stopped
+    depends_on:
+      - n8n
+      - virtual-office
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+    command: tunnel --no-autoupdate run
+    networks:
+      - ai-cs-net
+
+  # URL HTTPS Statis Permanen Gratis via ngrok (tanpa perlu beli domain)
+  # Isi NGROK_AUTHTOKEN & NGROK_DOMAIN di .env, lalu jalankan:
+  # docker compose --profile ngrok up -d
+  ngrok:
+    image: ngrok/ngrok:latest
+    container_name: ai-cs-ngrok
+    profiles: ["ngrok"]
+    restart: unless-stopped
+    depends_on:
+      - n8n
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN}
+    command: http --url=${NGROK_DOMAIN} http://n8n:5678
+    networks:
+      - ai-cs-net
+
+volumes:
+  postgres_data:
+  n8n_data:
+
+networks:
+  ai-cs-net:
+    driver: bridge

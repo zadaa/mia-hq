@@ -1,0 +1,9 @@
+.env
+backups/
+n8n_data/
+postgres_data/
+node_modules/
+*.zip
+*.log
+.DS_Store
+Thumbs.db
