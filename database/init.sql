@@ -1,6 +1,12 @@
 -- ============================================================================
 -- TAHAP 2: LAPISAN MEMORI (CONVERSATIONAL MEMORY) & HUMAN-IN-THE-LOOP STATE
 -- Database terpisah: cs_support (terpisah dari metadata internal n8n)
+--
+-- CATATAN KEAMANAN (T5):
+-- Docker Compose menggunakan `database/01-init-cs-memory.sh` yang menjalankan
+-- skema di bawah ini sekaligus membuat role least-privilege `cs_office_user`
+-- khusus untuk Virtual Office (tanpa akses ke database `n8n`).
+-- File init.sql ini disimpan sebagai referensi skema SQL murni.
 -- ============================================================================
 
 CREATE DATABASE cs_support;

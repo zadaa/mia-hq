@@ -1,11 +1,12 @@
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const { Pool } = require('pg');
 
 const app = express();
-app.use(express.json({ limit: '2mb' }));
-app.use(express.static(path.join(__dirname, 'public')));
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
 
 const PORT = Number(process.env.PORT || 3000);
 const BRAND_NAME = process.env.BRAND_NAME || 'MIA';
@@ -15,31 +16,391 @@ const FONNTE_TOKEN = process.env.FONNTE_TOKEN || '';
 const ADMIN_WHATSAPP = process.env.ADMIN_WHATSAPP || '';
 const KB_PATH = process.env.KB_PATH || '/data/knowledge-base/sop-knowledge-base.md';
 
+// ============================================================================
+// SECURITY CONFIG — FAIL FAST (K1, T6, S1, S2)
+// ============================================================================
+const OFFICE_ADMIN_USER = String(process.env.OFFICE_ADMIN_USER || '').trim();
+const OFFICE_ADMIN_PASSWORD_HASH = String(process.env.OFFICE_ADMIN_PASSWORD_HASH || '').trim();
+const OFFICE_SESSION_SECRET = String(process.env.OFFICE_SESSION_SECRET || '').trim();
+const COOKIE_SECURE = String(process.env.COOKIE_SECURE || 'false').toLowerCase() === 'true';
+const CHAT_RETENTION_DAYS = Math.max(0, Math.min(3650, Number(process.env.CHAT_RETENTION_DAYS || 90)));
+
+const ALLOWED_ORIGINS = new Set(
+  String(process.env.OFFICE_ALLOWED_ORIGINS || 'http://localhost:3000,http://127.0.0.1:3000')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean)
+);
+
+function validateStartupConfig() {
+  const errors = [];
+  if (!OFFICE_ADMIN_USER) {
+    errors.push('OFFICE_ADMIN_USER wajib diisi di .env');
+  }
+  if (!/^scrypt\$[0-9a-f]{32}\$[0-9a-f]{128}$/i.test(OFFICE_ADMIN_PASSWORD_HASH)) {
+    errors.push('OFFICE_ADMIN_PASSWORD_HASH wajib diisi dengan format scrypt$<salt>$<hash> (jalankan: node scripts/hash-password.js "<password>")');
+  }
+  if (OFFICE_SESSION_SECRET.length < 32) {
+    errors.push('OFFICE_SESSION_SECRET wajib diisi minimal 32 karakter acak');
+  }
+  if (!process.env.PGPASSWORD) {
+    errors.push('PGPASSWORD (OFFICE_DB_PASSWORD) wajib diisi di .env');
+  }
+  if (errors.length > 0) {
+    console.error('[MIA HQ SECURITY] Konfigurasi wajib belum lengkap — server menolak start:');
+    for (const err of errors) {
+      console.error(`  - ${err}`);
+    }
+    process.exit(1);
+  }
+}
+
+validateStartupConfig();
+
 const pool = new Pool({
   host: process.env.PGHOST || 'postgres',
   port: Number(process.env.PGPORT || 5432),
   database: process.env.PGDATABASE || 'cs_support',
-  user: process.env.PGUSER || 'n8n_admin',
-  password: process.env.PGPASSWORD || ''
+  user: process.env.PGUSER || 'cs_office_user',
+  password: process.env.PGPASSWORD
 });
+
+// ============================================================================
+// CRYPTO & SESSION HELPERS (K1, S1)
+// ============================================================================
+const SESSION_COOKIE_NAME = 'mia_sid';
+const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 jam
+const MAX_SESSIONS = 500;
+const sessions = new Map(); // sid -> { user, csrfToken, createdAt, expiresAt }
+
+function timingSafeEqualStr(a, b) {
+  const bufA = Buffer.from(String(a || ''), 'utf8');
+  const bufB = Buffer.from(String(b || ''), 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function verifyPassword(password, storedHash) {
+  const parts = String(storedHash || '').split('$');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  const [, saltHex, hashHex] = parts;
+  try {
+    const derived = crypto.scryptSync(String(password || ''), saltHex, 64, {
+      N: 16384,
+      r: 8,
+      p: 1
+    });
+    const expected = Buffer.from(hashHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+function signSessionId(sid) {
+  const sig = crypto
+    .createHmac('sha256', OFFICE_SESSION_SECRET)
+    .update(sid)
+    .digest('hex');
+  return `${sid}.${sig}`;
+}
+
+function verifySignedSessionCookie(rawValue) {
+  if (!rawValue || typeof rawValue !== 'string') return null;
+  const dotIdx = rawValue.indexOf('.');
+  if (dotIdx <= 0) return null;
+  const sid = rawValue.slice(0, dotIdx);
+  const sig = rawValue.slice(dotIdx + 1);
+  const expectedSig = crypto
+    .createHmac('sha256', OFFICE_SESSION_SECRET)
+    .update(sid)
+    .digest('hex');
+  if (!timingSafeEqualStr(sig, expectedSig)) return null;
+  return sid;
+}
+
+function parseCookies(req) {
+  const header = req.headers.cookie || '';
+  const out = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) {
+      try {
+        out[key] = decodeURIComponent(val);
+      } catch {
+        out[key] = val;
+      }
+    }
+  }
+  return out;
+}
+
+function setSessionCookie(res, signedValue, maxAgeSec) {
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(signedValue)}`,
+    'HttpOnly',
+    'SameSite=Strict',
+    'Path=/',
+    `Max-Age=${maxAgeSec}`
+  ];
+  if (COOKIE_SECURE) {
+    attrs.push('Secure');
+  }
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+function clearSessionCookie(res) {
+  setSessionCookie(res, '', 0);
+}
+
+function getActiveSession(req) {
+  const cookies = parseCookies(req);
+  const sid = verifySignedSessionCookie(cookies[SESSION_COOKIE_NAME]);
+  if (!sid) return null;
+  const record = sessions.get(sid);
+  if (!record) return null;
+  if (Date.now() > record.expiresAt) {
+    sessions.delete(sid);
+    return null;
+  }
+  return { sid, ...record };
+}
+
+function createSession(username) {
+  // Evict expired sessions & bound memory
+  const now = Date.now();
+  for (const [k, v] of sessions.entries()) {
+    if (now > v.expiresAt) sessions.delete(k);
+  }
+  if (sessions.size >= MAX_SESSIONS) {
+    const oldestKey = sessions.keys().next().value;
+    if (oldestKey) sessions.delete(oldestKey);
+  }
+
+  const sid = crypto.randomBytes(32).toString('hex');
+  const csrfToken = crypto.randomBytes(32).toString('hex');
+  sessions.set(sid, {
+    user: username,
+    csrfToken,
+    createdAt: now,
+    expiresAt: now + SESSION_TTL_MS
+  });
+  return { sid, csrfToken };
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of sessions.entries()) {
+    if (now > v.expiresAt) sessions.delete(k);
+  }
+}, 10 * 60 * 1000).unref();
+
+// ============================================================================
+// RATE LIMITER (S4)
+// ============================================================================
+function createRateLimiter({ windowMs, max, message }) {
+  const hits = new Map(); // ip -> number[]
+  setInterval(() => {
+    const cutoff = Date.now() - windowMs;
+    for (const [ip, timestamps] of hits.entries()) {
+      const fresh = timestamps.filter((t) => t > cutoff);
+      if (fresh.length === 0) hits.delete(ip);
+      else hits.set(ip, fresh);
+    }
+  }, Math.max(windowMs, 60_000)).unref();
+
+  return (req, res, next) => {
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+    const now = Date.now();
+    const cutoff = now - windowMs;
+    const recent = (hits.get(ip) || []).filter((t) => t > cutoff);
+    if (recent.length >= max) {
+      res.setHeader('Retry-After', String(Math.ceil(windowMs / 1000)));
+      return res.status(429).json({ error: message || 'Terlalu banyak permintaan. Coba lagi beberapa saat.' });
+    }
+    recent.push(now);
+    hits.set(ip, recent);
+    next();
+  };
+}
+
+const apiGeneralLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 180,
+  message: 'Batas permintaan API tercapai. Tunggu sebentar.'
+});
+const loginLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  message: 'Terlalu banyak percobaan login gagal. Coba lagi dalam 15 menit.'
+});
+const aiChatLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: 'Batas chat AI tercapai (20 pesan / 15 menit). Coba lagi nanti.'
+});
+const waActionLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  message: 'Batas aksi WhatsApp tercapai (30 aksi / 15 menit). Coba lagi nanti.'
+});
+
+// ============================================================================
+// SECURITY HEADERS & GLOBAL MIDDLEWARE (K4, S1, S3)
+// ============================================================================
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+  );
+  if (req.path.startsWith('/api/')) {
+    res.setHeader('Cache-Control', 'no-store');
+  }
+  next();
+});
+
+app.use(express.json({ limit: '512kb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+app.use('/api/', apiGeneralLimiter);
+
+// ============================================================================
+// AUTH & CSRF MIDDLEWARE (K1, S1)
+// ============================================================================
+function extractRequestOrigin(req) {
+  const origin = req.headers.origin;
+  if (origin) return String(origin).trim().replace(/\/+$/, '');
+  const referer = req.headers.referer;
+  if (referer) {
+    try {
+      const parsed = new URL(referer);
+      return `${parsed.protocol}//${parsed.host}`;
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
+
+function isOriginAllowed(req) {
+  const origin = extractRequestOrigin(req);
+  if (!origin) return false;
+  return ALLOWED_ORIGINS.has(origin);
+}
+
+function requireAuth(req, res, next) {
+  const session = getActiveSession(req);
+  if (!session) {
+    return res.status(401).json({ error: 'Sesi tidak valid atau sudah berakhir. Silakan login kembali.' });
+  }
+  req.session = session;
+  next();
+}
+
+function requireCsrf(req, res, next) {
+  const method = req.method.toUpperCase();
+  if (['GET', 'HEAD', 'OPTIONS'].includes(method)) return next();
+
+  if (!isOriginAllowed(req)) {
+    return res.status(403).json({ error: 'Permintaan ditolak (Origin tidak diizinkan).' });
+  }
+
+  const token = String(req.headers['x-csrf-token'] || '');
+  if (!req.session || !timingSafeEqualStr(token, req.session.csrfToken)) {
+    return res.status(403).json({ error: 'Token CSRF tidak valid. Muat ulang halaman dan coba lagi.' });
+  }
+  next();
+}
+
+// ============================================================================
+// VALIDATION & ERROR HELPERS (S3)
+// ============================================================================
+function isValidSessionId(sessionId) {
+  return /^[0-9]{8,16}$/.test(String(sessionId || ''));
+}
+
+function handleInternalError(res, context, err) {
+  console.error(`[MIA HQ ERROR] ${context}:`, err);
+  return res.status(500).json({ error: 'Terjadi kesalahan internal server.' });
+}
 
 function readKnowledgeBase() {
   try {
     return fs.readFileSync(KB_PATH, 'utf8');
-  } catch (err) {
+  } catch {
     return '# Knowledge Base belum tersedia.';
   }
 }
 
-// Health check
+// ============================================================================
+// PUBLIC ENDPOINTS (Health + Auth)
+// ============================================================================
 app.get('/api/health', async (_req, res) => {
   try {
     await pool.query('SELECT 1');
-    res.json({ status: 'ok', brand: BRAND_NAME, model: CLAUDE_MODEL });
+    res.json({ status: 'ok' });
   } catch (err) {
-    res.status(500).json({ status: 'error', error: err.message });
+    console.error('[MIA HQ ERROR] healthcheck:', err);
+    res.status(500).json({ status: 'error' });
   }
 });
+
+app.get('/api/auth/me', (req, res) => {
+  const session = getActiveSession(req);
+  if (!session) {
+    return res.json({ authenticated: false, brand: BRAND_NAME });
+  }
+  return res.json({
+    authenticated: true,
+    user: session.user,
+    csrfToken: session.csrfToken,
+    brand: BRAND_NAME
+  });
+});
+
+app.post('/api/auth/login', loginLimiter, (req, res) => {
+  if (!isOriginAllowed(req)) {
+    return res.status(403).json({ error: 'Origin tidak diizinkan.' });
+  }
+
+  const username = String(req.body?.username || '').trim();
+  const password = String(req.body?.password || '');
+
+  const userOk = timingSafeEqualStr(username, OFFICE_ADMIN_USER);
+  const passOk = verifyPassword(password, OFFICE_ADMIN_PASSWORD_HASH);
+
+  if (!userOk || !passOk) {
+    return res.status(401).json({ error: 'Username atau password salah.' });
+  }
+
+  const { sid, csrfToken } = createSession(OFFICE_ADMIN_USER);
+  setSessionCookie(res, signSessionId(sid), Math.floor(SESSION_TTL_MS / 1000));
+
+  return res.json({
+    authenticated: true,
+    user: OFFICE_ADMIN_USER,
+    csrfToken,
+    brand: BRAND_NAME
+  });
+});
+
+app.post('/api/auth/logout', requireAuth, requireCsrf, (req, res) => {
+  sessions.delete(req.session.sid);
+  clearSessionCookie(res);
+  return res.json({ ok: true });
+});
+
+// ============================================================================
+// ALL REMAINING /api/* ROUTES REQUIRE AUTHENTICATION + CSRF (K1, S1)
+// ============================================================================
+app.use('/api/', requireAuth, requireCsrf);
 
 // Dashboard live state + per-employee KPI meters & work logs
 app.get('/api/state', async (_req, res) => {
@@ -161,7 +522,6 @@ app.get('/api/state', async (_req, res) => {
     const kbFaqCount = (kbText.match(/^###\s+Q:/gm) || []).length;
     const kbWords = kbText.trim() ? kbText.trim().split(/\s+/).length : 0;
 
-    // Compute realistic KPI scores (0-100%) per employee from real telemetry
     const aiReplies = stats.ai_replies || 0;
     const userMsgs = stats.user_messages || 0;
     const goodReplies = stats.good_sentiment_replies || 0;
@@ -346,7 +706,7 @@ app.get('/api/state', async (_req, res) => {
       activeEscalations: activeEscalations.rows
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleInternalError(res, 'GET /api/state', err);
   }
 });
 
@@ -381,7 +741,7 @@ app.get('/api/sessions', async (_req, res) => {
     `);
     res.json({ sessions: result.rows });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleInternalError(res, 'GET /api/sessions', err);
   }
 });
 
@@ -389,6 +749,10 @@ app.get('/api/sessions', async (_req, res) => {
 app.get('/api/messages/:sessionId', async (req, res) => {
   try {
     const { sessionId } = req.params;
+    if (!isValidSessionId(sessionId)) {
+      return res.status(400).json({ error: 'Format sessionId tidak valid.' });
+    }
+
     const [sessionRes, msgRes] = await Promise.all([
       pool.query(
         `SELECT session_id, customer_name, is_escalated, escalation_reason, bot_paused_until,
@@ -407,14 +771,17 @@ app.get('/api/messages/:sessionId', async (req, res) => {
       messages: msgRes.rows
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleInternalError(res, 'GET /api/messages/:sessionId', err);
   }
 });
 
-// Pause or Resume bot for a session (Human-in-the-Loop)
-app.post('/api/sessions/:sessionId/toggle-pause', async (req, res) => {
+// Pause or Resume bot for a session (Human-in-the-Loop — 100% controlled via Authenticated Web UI)
+app.post('/api/sessions/:sessionId/toggle-pause', waActionLimiter, async (req, res) => {
   try {
     const { sessionId } = req.params;
+    if (!isValidSessionId(sessionId)) {
+      return res.status(400).json({ error: 'Format sessionId tidak valid.' });
+    }
     const pause = Boolean(req.body && req.body.pause);
 
     if (pause) {
@@ -446,18 +813,23 @@ app.post('/api/sessions/:sessionId/toggle-pause', async (req, res) => {
 
     res.json({ ok: true, sessionId, paused: pause });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleInternalError(res, 'POST /api/sessions/:sessionId/toggle-pause', err);
   }
 });
 
 // Manual Escalation from Web Virtual Office (Pause Bot + Log Escalation + Notify Admin & Customer via Fonnte)
-app.post('/api/sessions/:sessionId/escalate', async (req, res) => {
+app.post('/api/sessions/:sessionId/escalate', waActionLimiter, async (req, res) => {
   try {
     const { sessionId } = req.params;
-    const reason = String((req.body && req.body.reason) || '').trim() || 'Eskalasi manual dari MIA HQ Web';
+    if (!isValidSessionId(sessionId)) {
+      return res.status(400).json({ error: 'Format sessionId tidak valid.' });
+    }
+
+    const reason = String((req.body && req.body.reason) || '').trim().slice(0, 300) || 'Eskalasi manual dari MIA HQ Web';
     const notifyAdmin = req.body?.notifyAdmin !== false;
     const notifyCustomer = req.body?.notifyCustomer !== false;
-    const pauseMinutes = Number(req.body?.pauseMinutes || 120);
+    const rawPause = Number(req.body?.pauseMinutes || 120);
+    const pauseMinutes = Number.isFinite(rawPause) ? Math.max(5, Math.min(10080, Math.round(rawPause))) : 120;
 
     const [sessRes, lastMsgRes] = await Promise.all([
       pool.query(
@@ -475,7 +847,6 @@ app.post('/api/sessions/:sessionId/escalate', async (req, res) => {
     const category = sessRes.rows[0]?.last_category || 'bug';
     const lastUserMsg = lastMsgRes.rows[0]?.message || '-';
 
-    // 1. Pause bot di chat_sessions & catat di escalation_logs (trigger_type = 'manual')
     await pool.query(
       `INSERT INTO chat_sessions (session_id, customer_name, is_escalated, escalated_at, escalation_reason, bot_paused_until, updated_at)
        VALUES ($1, $2, TRUE, NOW(), $3, NOW() + make_interval(mins => $4), NOW())
@@ -498,7 +869,6 @@ app.post('/api/sessions/:sessionId/escalate', async (req, res) => {
     let adminNotified = false;
     let customerNotified = false;
 
-    // 2. Kirim pesan pengalihan sopan ke Customer WA (opsional, default aktif)
     if (notifyCustomer && FONNTE_TOKEN) {
       const handoffText = `Halo Kak ${customerName}, percakapan Anda sedang dialihkan oleh tim kami ke *Admin / Tim Teknis ${BRAND_NAME}* untuk penanganan lebih lanjut. Mohon tunggu sebentar, tim kami akan segera menghubungi Anda di chat ini. 🙏`;
       try {
@@ -513,10 +883,11 @@ app.post('/api/sessions/:sessionId/escalate', async (req, res) => {
           [sessionId, handoffText, category]
         );
         customerNotified = true;
-      } catch {}
+      } catch (err) {
+        console.error('[MIA HQ WARN] Gagal kirim notifikasi customer Fonnte:', err.message);
+      }
     }
 
-    // 3. Kirim alert WA darurat ke Admin (opsional, default aktif)
     if (notifyAdmin && FONNTE_TOKEN && ADMIN_WHATSAPP) {
       const alertText = [
         `🚨 *ESKALASI MANUAL (WEB ${BRAND_NAME} HQ)* 🚨`,
@@ -528,9 +899,7 @@ app.post('/api/sessions/:sessionId/escalate', async (req, res) => {
         `• *Pesan Terakhir*: "${String(lastUserMsg).slice(0, 140)}"`,
         ``,
         `⏸️ *Bot otomatis di-PAUSE* selama ${pauseMinutes} menit.`,
-        `👉 Jika sudah selesai ditangani, balas perintah berikut atau klik *Resume AI* di Virtual Office:`,
-        ``,
-        `*/resume ${sessionId}*`
+        `👉 Buka Dashboard *${BRAND_NAME} HQ* (autentikasi web) lalu klik *Resume AI* setelah selesai ditangani.`
       ].join('\n');
       try {
         await fetch('https://api.fonnte.com/send', {
@@ -539,7 +908,9 @@ app.post('/api/sessions/:sessionId/escalate', async (req, res) => {
           body: JSON.stringify({ target: ADMIN_WHATSAPP, message: alertText, countryCode: '62' })
         });
         adminNotified = true;
-      } catch {}
+      } catch (err) {
+        console.error('[MIA HQ WARN] Gagal kirim alert admin Fonnte:', err.message);
+      }
     }
 
     res.json({
@@ -551,19 +922,23 @@ app.post('/api/sessions/:sessionId/escalate', async (req, res) => {
       customerNotified
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleInternalError(res, 'POST /api/sessions/:sessionId/escalate', err);
   }
 });
 
 // Send manual human admin reply directly to customer WhatsApp via Fonnte
-app.post('/api/sessions/:sessionId/reply', async (req, res) => {
+app.post('/api/sessions/:sessionId/reply', waActionLimiter, async (req, res) => {
   try {
     const { sessionId } = req.params;
-    const text = String((req.body && req.body.message) || '').trim();
+    if (!isValidSessionId(sessionId)) {
+      return res.status(400).json({ error: 'Format sessionId tidak valid.' });
+    }
+
+    const text = String((req.body && req.body.message) || '').trim().slice(0, 4000);
     if (!text) return res.status(400).json({ error: 'Pesan tidak boleh kosong.' });
 
     if (!FONNTE_TOKEN) {
-      return res.status(500).json({ error: 'FONNTE_TOKEN belum dikonfigurasi.' });
+      return res.status(503).json({ error: 'Layanan WhatsApp gateway belum dikonfigurasi.' });
     }
 
     const fonnteRes = await fetch('https://api.fonnte.com/send', {
@@ -582,19 +957,19 @@ app.post('/api/sessions/:sessionId/reply', async (req, res) => {
       [sessionId, text]
     );
 
-    res.json({ ok: true, id: inserted.rows[0].id, fonnte: fonnteData });
+    res.json({ ok: true, id: inserted.rows[0].id, delivered: Boolean(fonnteRes.ok && fonnteData.status !== false) });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleInternalError(res, 'POST /api/sessions/:sessionId/reply', err);
   }
 });
 
 // Direct chat with AI Agents inside the Virtual Office (powered by Claude + SOP)
-app.post('/api/agent-chat', async (req, res) => {
+app.post('/api/agent-chat', aiChatLimiter, async (req, res) => {
   try {
     const { agentId = 'mia', message = '', history = [] } = req.body || {};
-    const userMsg = String(message).trim();
+    const userMsg = String(message).trim().slice(0, 4000);
     if (!userMsg) return res.status(400).json({ error: 'Pesan kosong.' });
-    if (!ANTHROPIC_API_KEY) return res.status(500).json({ error: 'ANTHROPIC_API_KEY belum terpasang.' });
+    if (!ANTHROPIC_API_KEY) return res.status(503).json({ error: 'Layanan AI belum dikonfigurasi.' });
 
     const kb = readKnowledgeBase();
     const personas = {
@@ -605,12 +980,13 @@ app.post('/api/agent-chat', async (req, res) => {
       sari: `Anda adalah Renal, Knowledge Base Curator di tim ${BRAND_NAME}. Bantu admin mengecek atau merancang perbaikan isi SOP & Knowledge Base.`
     };
 
-    const system = `${personas[agentId] || personas.mia}\n\nJawab ringkas (2-5 kalimat atau bullet singkat) agar nyaman dibaca di panel chat Virtual Office. Jangan mengarang info di luar Knowledge Base.\n\n=== SOP & KNOWLEDGE BASE ===\n${kb}`;
+    const safeAgentId = Object.prototype.hasOwnProperty.call(personas, agentId) ? agentId : 'mia';
+    const system = `${personas[safeAgentId]}\n\nJawab ringkas (2-5 kalimat atau bullet singkat) agar nyaman dibaca di panel chat Virtual Office. Jangan mengarang info di luar Knowledge Base.\n\n=== SOP & KNOWLEDGE BASE ===\n${kb}`;
 
     const messages = [];
     for (const h of Array.isArray(history) ? history.slice(-8) : []) {
       const role = h.role === 'assistant' ? 'assistant' : 'user';
-      const content = String(h.content || '').trim();
+      const content = String(h.content || '').trim().slice(0, 2000);
       if (!content) continue;
       if (messages.length > 0 && messages[messages.length - 1].role === role) {
         messages[messages.length - 1].content += `\n${content}`;
@@ -641,9 +1017,10 @@ app.post('/api/agent-chat', async (req, res) => {
       })
     });
 
-    const data = await claudeRes.json();
+    const data = await claudeRes.json().catch(() => ({}));
     if (!claudeRes.ok) {
-      return res.status(claudeRes.status).json({ error: (data.error && data.error.message) || 'Claude API error' });
+      console.error('[MIA HQ ERROR] Claude API upstream:', claudeRes.status, data?.error?.type || 'unknown');
+      return res.status(502).json({ error: 'Gagal mendapatkan respon dari layanan AI.' });
     }
 
     const reply = (data.content || [])
@@ -654,23 +1031,26 @@ app.post('/api/agent-chat', async (req, res) => {
 
     res.json({ reply: reply || 'Maaf, saya tidak menerima respon.' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleInternalError(res, 'POST /api/agent-chat', err);
   }
 });
 
 // Read & update SOP Knowledge Base right from the Virtual Office UI
 app.get('/api/knowledge-base', (_req, res) => {
-  res.json({ content: readKnowledgeBase(), path: KB_PATH });
+  res.json({ content: readKnowledgeBase() });
 });
 
 app.put('/api/knowledge-base', (req, res) => {
   try {
     const content = String((req.body && req.body.content) || '');
     if (!content.trim()) return res.status(400).json({ error: 'Isi Knowledge Base tidak boleh kosong.' });
+    if (Buffer.byteLength(content, 'utf8') > 200 * 1024) {
+      return res.status(413).json({ error: 'Ukuran Knowledge Base maksimal 200 KB.' });
+    }
     fs.writeFileSync(KB_PATH, content, 'utf8');
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleInternalError(res, 'PUT /api/knowledge-base', err);
   }
 });
 
@@ -845,7 +1225,7 @@ app.get('/api/reports', async (req, res) => {
     const report = await buildReportData(req.query.period, req.query.date);
     res.json(report);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleInternalError(res, 'GET /api/reports', err);
   }
 });
 
@@ -853,7 +1233,14 @@ app.get('/api/reports/export.csv', async (req, res) => {
   try {
     const report = await buildReportData(req.query.period, req.query.date);
     const catLabel = { bug: 'Bugs', nanya_data: 'Data', human_error: 'Human Error', umum: 'Umum' };
-    const escCsv = (val) => `"${String(val || '').replace(/"/g, '""').replace(/\r?\n/g, ' ')}"`;
+    // Neutralize CSV formula injection (=, +, -, @, tab, CR)
+    const escCsv = (val) => {
+      let str = String(val || '').replace(/\r?\n/g, ' ');
+      if (/^[=+\-@\t\r]/.test(str)) {
+        str = `'${str}`;
+      }
+      return `"${str.replace(/"/g, '""')}"`;
+    };
 
     const lines = [
       ['Waktu (WIB)', 'No. WhatsApp', 'Nama Pengguna', 'Kategori', 'Sentimen', 'Ringkasan Balasan AI'].join(',')
@@ -872,17 +1259,16 @@ app.get('/api/reports/export.csv', async (req, res) => {
     const filename = `report-${report.range.period}-${report.range.refDate}.csv`;
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    // Prefix UTF-8 BOM agar Excel langsung menampilkan karakter Indonesia rapi
     res.send('\uFEFF' + lines.join('\r\n'));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleInternalError(res, 'GET /api/reports/export.csv', err);
   }
 });
 
-app.post('/api/reports/send-wa', async (req, res) => {
+app.post('/api/reports/send-wa', waActionLimiter, async (req, res) => {
   try {
     if (!FONNTE_TOKEN || !ADMIN_WHATSAPP) {
-      return res.status(400).json({ error: 'FONNTE_TOKEN atau ADMIN_WHATSAPP belum dikonfigurasi.' });
+      return res.status(503).json({ error: 'Konfigurasi WhatsApp gateway atau nomor admin belum lengkap.' });
     }
     const { period = 'daily', date = '' } = req.body || {};
     const r = await buildReportData(period, date);
@@ -913,12 +1299,43 @@ app.post('/api/reports/send-wa', async (req, res) => {
       body: JSON.stringify({ target: ADMIN_WHATSAPP, message: msg, countryCode: '62' })
     });
     const fonnteData = await fonnteRes.json().catch(() => ({}));
-    res.json({ ok: true, target: ADMIN_WHATSAPP, fonnte: fonnteData });
+    res.json({ ok: true, delivered: Boolean(fonnteRes.ok && fonnteData.status !== false) });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return handleInternalError(res, 'POST /api/reports/send-wa', err);
   }
 });
 
+// ============================================================================
+// DATA RETENTION CLEANUP JOB (S2 — Privasi & UU PDP)
+// ============================================================================
+async function runRetentionCleanup() {
+  if (CHAT_RETENTION_DAYS <= 0) return;
+  try {
+    const [chatRes, escRes] = await Promise.all([
+      pool.query(
+        `DELETE FROM chat_history WHERE timestamp < NOW() - make_interval(days => $1)`,
+        [CHAT_RETENTION_DAYS]
+      ),
+      pool.query(
+        `DELETE FROM escalation_logs WHERE resolved_at IS NOT NULL AND resolved_at < NOW() - make_interval(days => $1)`,
+        [CHAT_RETENTION_DAYS]
+      )
+    ]);
+    if (chatRes.rowCount > 0 || escRes.rowCount > 0) {
+      console.log(
+        `[MIA HQ RETENTION] Menghapus ${chatRes.rowCount} chat & ${escRes.rowCount} log eskalasi lebih tua dari ${CHAT_RETENTION_DAYS} hari.`
+      );
+    }
+  } catch (err) {
+    console.error('[MIA HQ RETENTION] Gagal menjalankan pembersihan data:', err.message);
+  }
+}
+
+if (CHAT_RETENTION_DAYS > 0) {
+  setTimeout(runRetentionCleanup, 30_000).unref();
+  setInterval(runRetentionCleanup, 6 * 60 * 60 * 1000).unref();
+}
+
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`[MIA Virtual Office] Running on http://localhost:${PORT}`);
+  console.log(`[MIA Virtual Office] Running securely on port ${PORT} (retention=${CHAT_RETENTION_DAYS}d, cookieSecure=${COOKIE_SECURE})`);
 });

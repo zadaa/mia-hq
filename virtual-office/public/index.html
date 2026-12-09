@@ -4,12 +4,26 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MIA HQ — Virtual AI Customer Support Office</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
+  <!-- LOGIN OVERLAY (K1: Autentikasi Wajib Virtual Office) -->
+  <div class="login-overlay" id="loginOverlay">
+    <div class="login-card">
+      <div class="login-brand">🏢 MIA HQ</div>
+      <div class="login-subtitle">Virtual AI Customer Support Control Room</div>
+      <form id="loginForm" class="login-form" autocomplete="on">
+        <label class="login-label" for="loginUser">Username Admin</label>
+        <input id="loginUser" name="username" type="text" class="login-input" placeholder="admin" required autocomplete="username" />
+        <label class="login-label" for="loginPass">Password</label>
+        <input id="loginPass" name="password" type="password" class="login-input" placeholder="Masukkan password..." required autocomplete="current-password" />
+        <div class="login-error" id="loginError"></div>
+        <button type="submit" class="pixel-btn primary login-submit" id="loginSubmitBtn">🔐 Masuk ke MIA HQ</button>
+      </form>
+      <div class="login-footnote">Dilindungi sesi HttpOnly, SameSite=Strict &amp; CSRF token.</div>
+    </div>
+  </div>
+
   <div class="app-shell">
     <!-- TOP HEADER BAR -->
     <header class="topbar">
@@ -90,10 +104,10 @@
             <span class="nav-icon">📽️</span>
             <span>Pitch Deck</span>
           </a>
-          <a class="nav-item link-item" href="http://localhost:5678" target="_blank" rel="noopener">
-            <span class="nav-icon">⚡</span>
-            <span>Open n8n</span>
-          </a>
+          <button class="nav-item logout-btn" id="logoutBtn" type="button">
+            <span class="nav-icon">🚪</span>
+            <span id="logoutLabel">Log Out</span>
+          </button>
           <div class="hint-box">
             Gunakan <b>WASD / Panah</b> atau <b>klik lantai</b> untuk jalan di kantor &amp; sapa agen AI!
           </div>

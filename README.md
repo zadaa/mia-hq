@@ -1,153 +1,110 @@
-# Virtual AI Customer Support System (Fonnte + Claude API + n8n)
+# Virtual AI Customer Support System — MIA HQ (Hardened Edition)
 
-Implementasi lengkap dari **Blueprint Teknis Pembangunan Virtual AI Customer Support System** berbasis Docker, PostgreSQL, n8n, Fonnte WhatsApp Gateway, dan Anthropic Claude API (termasuk dukungan **Vision** dan **Human-in-the-Loop Escalation**).
+Implementasi produksi **Virtual AI Customer Support & Helpdesk System (MIA HQ)** berbasis Docker, PostgreSQL 16, n8n, Fonnte WhatsApp Gateway, Anthropic Claude API (termasuk **Claude Vision**), dan **2D Pixel Virtual Office Dashboard** dengan **KPI Meter**, **Klasifikasi Otomatis (Bugs / Data / Human Error)**, **Eskalasi Manual**, serta **Daily / Weekly / Monthly Reports**.
+
+> **Status Keamanan**: Telah melalui *Security Hardening* penuh mencakup autentikasi wajib Virtual Office (K1), proteksi webhook & rate limit (K2), proteksi SSRF + anti-redirect (K3), eliminasi Stored XSS & CSP ketat (K4), isolasi port localhost & non-root container (T1, R1), blokir `$env` di node n8n + n8n Credentials (T2), image pinning (T3), mitigasi Prompt Injection (T4), pemisahan role PostgreSQL `cs_office_user` (T5), fail-fast secrets (T6), CSRF token (S1), retensi data otomatis (S2), dan backup terenkripsi (S5). Lihat detail lengkap di [docs/JAWABAN_SECURITY_REVIEW.md](docs/JAWABAN_SECURITY_REVIEW.md).
 
 ---
 
-## Arsitektur Sistem
+## Arsitektur Sistem (Hardened)
 
 ```text
-Customer WhatsApp ──► Fonnte (Webhook POST) ──► n8n Workflow
-                                                   │
-         ┌─────────────────────────────────────────┼──────────────────────────────────┐
-         ▼                                         ▼                                  ▼
-  Anti-Loop & Admin Cmd                  PostgreSQL (cs_support)             Claude API (Vision + JSON)
-  • Tolak pesan bot/grup                 • chat_history (Windowing 10 msg)   • SOP Knowledge Base (.md)
-  • /resume, /pause, /status             • chat_sessions (Status Pause)      • Guardrails Anti-Halusinasi
-                                         • escalation_logs (Audit)           • Analisa Sentimen & Gambar
-                                                                                      │
-                                                   ┌──────────────────────────────────┘
-                                                   ▼
-                                       Kirim Balasan via Fonnte
-                                                   │
-                                   (Jika Komplain Berat / Minta Admin)
-                                                   ▼
-                                Pause Bot di DB + Alert WA Darurat ke Admin
+Customer WhatsApp ──► Fonnte (POST /webhook/<WEBHOOK_SECRET_PATH>)
+                                │
+                      Caddy / Nginx (:443 TLS)
+                  (Hanya path webhook rahasia publik;
+                   Editor n8n ditutup dari publik!)
+                                │
+                                ▼
+                    n8n Workflow (127.0.0.1:5678)
+          ┌─────────────────────┼─────────────────────┐
+          ▼                     ▼                     ▼
+  Validasi Ketat         PostgreSQL (cs_support)  Claude API (Vision + JSON)
+  • device == BOT_WA     • Rate limit 20 msg/jam  • Credential Header Auth
+  • Anti-Loop & Sanitasi • chat_history (10 msg)  • Prompt Injection Guard
+  • SSRF Allowlist       • chat_sessions (Pause)  • SOP Knowledge Base (.md)
+    (*.fonnte.com only)  • escalation_logs        • Sentimen & Kategori
+                                                      │
+                                ┌─────────────────────┘
+                                ▼
+                    Kirim Balasan via Fonnte (Header Auth)
+                                │
+                (Jika Komplain Berat / Minta Admin)
+                                ▼
+             Pause Bot + Alert WA Admin (Kelola dari MIA HQ Web)
 ```
 
 ---
 
 ## Struktur Proyek
 
-| File / Folder | Tahap Blueprint | Fungsi |
-| :--- | :--- | :--- |
-| `docker-compose.yml` | Tahap 1.1 | Orkestrasi kontainer **n8n**, **PostgreSQL 16**, dan opsional **Cloudflare Tunnel** |
-| `.env.example` | Tahap 1.2 | Template kredensial Fonnte, Claude API, nomor Bot/Admin, & pengaturan memori |
-| `knowledge-base/sop-knowledge-base.md` | Tahap 1.3 | SOP, katalog produk, harga, & FAQ (rujukan mutlak anti-halusinasi AI) |
-| `knowledge-base/system-prompt.md` | Tahap 4.2 | Dokumentasi guardrail System Prompt & kontrak output JSON Claude |
-| `database/init.sql` | Tahap 2.1 – 2.3 | Skema database `cs_support`: `chat_history`, `chat_sessions`, `escalation_logs` |
-| `n8n/workflows/ai-cs-whatsapp-workflow.json` | Tahap 3 – 6 | Workflow n8n siap-impor (Webhook, Windowing, Vision, Claude, Escalation, Admin Cmd) |
-| `scripts/test-webhook.ps1` | Tahap 6 | Simulator payload Fonnte untuk uji coba lokal (normal, vision, eskalasi, anti-loop, resume) |
-| `scripts/check-db.ps1` | Tahap 6 | Cek cepat isi riwayat chat & status eskalasi di PostgreSQL |
+| File / Folder | Fungsi |
+| :--- | :--- |
+| `docker-compose.yml` | Stack lokal ter-hardening (`127.0.0.1` bind, pinned images, `N8N_BLOCK_ENV_ACCESS_IN_NODE=true`, role DB terpisah) |
+| `docker-compose.prod.yml` | Stack produksi Cloud VPS (`COOKIE_SECURE=true`, log rotation, zero tunnel/ngrok) |
+| `.env.example` | Template seluruh variabel wajib (fail-fast tanpa fallback lemah) |
+| `database/01-init-cs-memory.sh` | Inisialisasi otomatis DB `cs_support` + pembuatan role *least-privilege* `cs_office_user` (T5) |
+| `knowledge-base/sop-knowledge-base.md` | SOP & FAQ rujukan anti-halusinasi AI (live sync dengan Virtual Office) |
+| `n8n/workflows/ai-cs-whatsapp-workflow.json` | Workflow n8n ter-hardening (secret path, rate limit, SSRF guard, n8n Credentials, zero WA admin cmd) |
+| `virtual-office/` | Dashboard 2D Virtual Office (Auth scrypt + HttpOnly cookie, CSRF token, rate limit, CSP, non-root `USER node`) |
+| `scripts/hash-password.js` | Generator `OFFICE_ADMIN_PASSWORD_HASH` (scrypt) dan `OFFICE_SESSION_SECRET` |
+| `scripts/backup-prod-db.sh` | Backup harian terenkripsi AES-256-CBC untuk server produksi Linux |
+| `scripts/backup-for-migration.ps1` | Paket migrasi lokal (mengecualikan `.env` secara default) |
+| `docs/CLOUD-DEPLOYMENT-SPECS.md` | Spesifikasi lengkap server cloud & panduan hardening Caddy/UFW |
+| `docs/MIA-HQ-Cloud-Server-Specification.pdf` | Versi PDF siap cetak/bagikan untuk tim infrastruktur |
+| `docs/JAWABAN_SECURITY_REVIEW.md` | Matriks penyelesaian seluruh temuan review keamanan (K1–R3) |
 
 ---
 
-## Panduan Instalasi & Konfigurasi (Tahap 1 – Tahap 6)
+## Panduan Setup Cepat & Aman
 
-### Tahap 1: Persiapan Infrastruktur, Kredensial, & Knowledge Base
+### 1. Siapkan `.env` dan Password Hash Virtual Office
 
-1. **Siapkan Docker**: Pastikan Docker Desktop (lokal) atau Docker + Docker Compose (VPS) sudah terinstal.
-2. **Buat file `.env`**:
-   ```powershell
-   Copy-Item .env.example .env
+```powershell
+Copy-Item .env.example .env
+node scripts/hash-password.js "GantiPasswordKuatMin12Char!"
+```
+
+Isi variabel wajib di `.env` (sistem akan **fail-fast** jika ada rahasia yang kosong):
+- `POSTGRES_PASSWORD`, `OFFICE_DB_PASSWORD`, `N8N_ENCRYPTION_KEY` (masing-masing acak kuat 32+ karakter)
+- `WEBHOOK_SECRET_PATH` (path webhook acak 32+ karakter, misal `openssl rand -hex 24`)
+- `OFFICE_ADMIN_USER`, `OFFICE_ADMIN_PASSWORD_HASH`, `OFFICE_SESSION_SECRET`, `OFFICE_ALLOWED_ORIGINS`
+- `FONNTE_TOKEN`, `BOT_WHATSAPP`, `ADMIN_WHATSAPP`, `ANTHROPIC_API_KEY`
+
+### 2. Jalankan Container
+
+- **Lokal**:
+  ```powershell
+  docker compose up -d --build
+  ```
+- **Cloud Produksi**:
+  ```bash
+  docker compose -f docker-compose.prod.yml up -d --build
+  ```
+
+### 3. Konfigurasi n8n Credentials & Workflow (Tanpa `$env`)
+
+Karena `N8N_BLOCK_ENV_ACCESS_IN_NODE=true` aktif, semua API key di n8n wajib disimpan sebagai **n8n Credentials** terenkripsi:
+
+1. Buka editor n8n (lokal `http://localhost:5678`, atau via SSH tunnel / VPN di cloud).
+2. Buat 3 Credentials berikut:
+   - **Postgres** → Name: `PostgreSQL CS Memory` (`host=postgres`, `database=cs_support`, `user=n8n_admin`, `password=<POSTGRES_PASSWORD>`)
+   - **Header Auth** → Name: `Anthropic API Key` (Header Name: `x-api-key`, Value: `<ANTHROPIC_API_KEY>`)
+   - **Header Auth** → Name: `Fonnte API Token` (Header Name: `Authorization`, Value: `<FONNTE_TOKEN>`)
+3. Import `n8n/workflows/ai-cs-whatsapp-workflow.json`:
+   - Pada node **`Webhook Fonnte`**, ganti `path` menjadi nilai `WEBHOOK_SECRET_PATH` acak Anda.
+   - Pada node **`Parse & Validasi Payload`**, ubah `CONFIG.botPhone` dan `CONFIG.adminPhone` sesuai nomor WhatsApp Anda.
+   - Pastikan credential sudah terhubung pada node Postgres, `Panggil Claude API`, `Kirim Balasan ke Customer (Fonnte)`, dan `Notifikasi WA Darurat ke Admin (Fonnte)`.
+   - **Save** dan aktifkan workflow (**Active**).
+4. Di **Dashboard Fonnte** (`md.fonnte.com`), atur Webhook URL ke:
+   ```text
+   https://<DOMAIN_WEBHOOK_ANDA>/webhook/<WEBHOOK_SECRET_PATH>
    ```
-   Buka `.env` dan isi minimal variabel berikut:
-   - `POSTGRES_PASSWORD` & `N8N_ENCRYPTION_KEY` (string acak yang kuat)
-   - `FONNTE_TOKEN` (Token perangkat Fonnte Paket Super)
-   - `BOT_WHATSAPP` (Nomor WA yang tertaut ke Fonnte, format `628xxx`)
-   - `ADMIN_WHATSAPP` (Nomor WA admin penerima alert eskalasi, format `628xxx`)
-   - `ANTHROPIC_API_KEY` (API Key dari [Anthropic Console](https://console.anthropic.com/))
-3. **Sesuaikan Knowledge Base**: Edit file `knowledge-base/sop-knowledge-base.md` sesuai daftar produk, harga, rekening, dan FAQ bisnis Anda.
-4. **Jalankan kontainer**:
-   - **Mode lokal biasa**:
-     ```powershell
-     docker compose up -d
-     ```
-   - **Mode lokal + HTTPS publik otomatis (Cloudflare Tunnel)** agar bisa langsung dihubungkan ke Fonnte tanpa VPS:
-     ```powershell
-     docker compose --profile tunnel up -d
-     docker logs ai-cs-tunnel
-     ```
-     Salin URL `https://xxxx.trycloudflare.com` dari log tersebut, lalu masukkan ke `WEBHOOK_URL` di `.env` dan jalankan ulang `docker compose up -d n8n`.
 
----
+### 4. Operasional Human-in-the-Loop (100% via Dashboard Terautentikasi)
 
-### Tahap 2: Verifikasi Database Memori (PostgreSQL)
-
-Database `cs_support` beserta tabel `chat_history`, `chat_sessions`, dan `escalation_logs` dibuat **otomatis** saat pertama kali kontainer `postgres` menyala.
-
-1. Buka n8n di browser: `http://localhost:5678` dan buat akun owner n8n.
-2. Di n8n, buka **Credentials → Create New Credential → Postgres**:
-   - **Name**: `PostgreSQL CS Memory`
-   - **Host**: `postgres`
-   - **Database**: `cs_support`
-   - **User**: *(sama dengan `POSTGRES_USER` di `.env`, default `n8n_admin`)*
-   - **Password**: *(sama dengan `POSTGRES_PASSWORD` di `.env`)*
-   - **Port**: `5432`
-   - Klik **Save** (pastikan muncul status *Connection tested successfully*).
-
----
-
-### Tahap 3: Impor Workflow & Konfigurasi Webhook Fonnte
-
-1. Di n8n, klik **Workflows → Add Workflow → Menu (⋮) → Import from File**.
-2. Pilih file `n8n/workflows/ai-cs-whatsapp-workflow.json`.
-3. Hubungkan credential **`PostgreSQL CS Memory`** pada 6 node Postgres berikut (klik tiap node lalu pilih credential yang baru dibuat):
-   - `Eksekusi Perintah Admin (DB)`
-   - `Cek & Upsert Status Sesi`
-   - `Simpan Pesan User ke DB`
-   - `Ambil Riwayat Chat (Windowing)`
-   - `Simpan Respon AI ke DB`
-   - `Pause Bot & Catat Eskalasi (DB)`
-4. Klik **Save**, lalu aktifkan toggle **Active** di kanan atas agar endpoint produksi aktif.
-5. **Konfigurasi Dashboard Fonnte (Tahap 3.2)**:
-   - Masuk ke [Dashboard Fonnte](https://md.fonnte.com/) → menu **Device** → pilih perangkat Anda → **Edit**.
-   - Isi kolom **Webhook URL** dengan:
-     ```text
-     https://<DOMAIN_ATAU_TUNNEL_ANDA>/webhook/fonnte-cs
-     ```
-   - Pastikan opsi **Autoreply / Webhook** aktif dan **Save**.
-
----
-
-### Tahap 4 & 5: Fitur AI, Vision, & Eskalasi Human-in-the-Loop
-
-- **Memori Windowing**: Secara otomatis mengambil `10` pesan terakhir (`MEMORY_WINDOW_SIZE`) dari PostgreSQL dan merapikan urutan role `user`/`assistant` sebelum dikirim ke Claude API.
-- **Claude Vision**: Jika pelanggan mengirim gambar/screenshot (bukti transfer, foto produk rusak, screenshot error), n8n otomatis mengunduh gambar tersebut, mengonversinya ke Base64, dan mengirimkannya ke Claude Vision.
-- **Anti-Infinite Loop**: Pesan dari nomor bot sendiri (`BOT_WHATSAPP`), `fromMe: true`, pesan grup WhatsApp, dan broadcast otomatis disaring di node `Parse & Validasi Payload`.
-- **Eskalasi 2 Lapis**:
-  1. **Keyword Cepat**: Langsung mendeteksi permintaan manusia/komplain keras tanpa membuang token AI.
-  2. **Sentimen AI**: Claude menganalisis konteks & sentimen (`positive | neutral | negative | angry`) dan menandai `escalate: true` bila mendeteksi kemarahan, permintaan refund, bukti transfer, atau pertanyaan di luar Knowledge Base.
-- **Kontrol Admin via WhatsApp** (kirim langsung dari nomor `ADMIN_WHATSAPP` ke nomor bot):
-  - `/resume 628123456789` → Mengaktifkan kembali AI CS untuk nomor tersebut setelah admin selesai menangani.
-  - `/pause 628123456789` → Menghentikan sementara AI CS untuk nomor tersebut (24 jam) agar admin bisa membalas manual.
-  - `/status 628123456789` → Mengecek apakah AI CS sedang aktif atau di-pause untuk nomor tersebut.
-
----
-
-### Tahap 6: Uji Coba, Monitoring Visual, & Debugging
-
-1. **Simulasi Lokal Tanpa Harus Chat WhatsApp**:
-   Jalankan script uji coba (gunakan `/webhook/fonnte-cs` jika workflow **Active**, atau `/webhook-test/fonnte-cs` saat klik **Test workflow**):
-   ```powershell
-   # Tes chat normal
-   .\scripts\test-webhook.ps1 -Scenario normal -WebhookUrl "http://localhost:5678/webhook/fonnte-cs"
-
-   # Tes Claude Vision (lampiran gambar)
-   .\scripts\test-webhook.ps1 -Scenario vision -WebhookUrl "http://localhost:5678/webhook/fonnte-cs"
-
-   # Tes eskalasi & pause bot otomatis
-   .\scripts\test-webhook.ps1 -Scenario escalate -WebhookUrl "http://localhost:5678/webhook/fonnte-cs"
-
-   # Tes proteksi anti-infinite loop (harus terhenti di node Filter Pesan Valid)
-   .\scripts\test-webhook.ps1 -Scenario antiloop -WebhookUrl "http://localhost:5678/webhook/fonnte-cs"
-
-   # Tes perintah admin /resume
-   .\scripts\test-webhook.ps1 -Scenario resume -WebhookUrl "http://localhost:5678/webhook/fonnte-cs"
-   ```
-2. **Monitoring Visual (Execution History)**:
-   Buka menu **Executions** di n8n (`http://localhost:5678`) untuk meninjau setiap eksekusi secara visual: payload Fonnte, riwayat windowing, prompt yang dikirim ke Claude, respon JSON AI, hingga status pengiriman Fonnte.
-3. **Inspeksi Database**:
-   ```powershell
-   .\scripts\check-db.ps1
-   ```
+Perintah admin lewat WhatsApp (`/resume`, `/pause`, `/status`) telah **dihapus sepenuhnya** untuk mencegah risiko spoofing webhook (K2). Admin cukup login ke **MIA HQ Virtual Office** (`http://localhost:3000` atau `https://office.domainanda.com`) untuk:
+- Membalas WhatsApp pelanggan secara manual (**Live WA**)
+- Melakukan **Eskalasi Manual** atau klik **Pause AI / Resume AI**
+- Mengedit **SOP & Knowledge Base** secara langsung
+- Memantau **KPI Meter** & mengunduh/mengirim **Daily / Weekly / Monthly Reports**

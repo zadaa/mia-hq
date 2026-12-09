@@ -1,8 +1,14 @@
 ﻿<#
 .SYNOPSIS
-    Membuat paket migrasi lengkap MIA HQ (kode + .env + database PostgreSQL n8n & cs_support + n8n_data)
-    agar siap dipindahkan ke perangkat lain (Windows atau Linux) untuk jalan 24/7 tanpa setup ulang.
+    Membuat paket migrasi MIA HQ (kode + database PostgreSQL n8n & cs_support + n8n_data)
+    agar siap dipindahkan ke perangkat lain (Windows atau Linux) untuk jalan 24/7.
+    KEAMANAN (S5): File `.env` TIDAK disertakan di dalam ZIP secara default agar rahasia
+    (API key, token, password) tidak ikut tersebar. Pindahkan `.env` secara terpisah & terenkripsi
+    atau gunakan switch -IncludeSecrets hanya bila memakai media terenkripsi pribadi.
 #>
+param(
+    [switch]$IncludeSecrets
+)
 
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -21,7 +27,7 @@ if (Test-Path $envFile) {
     }
 }
 
-Write-Host "=== MIA HQ - Membuat Paket Migrasi 24/7 ===" -ForegroundColor Cyan
+Write-Host "=== MIA HQ - Membuat Paket Migrasi 24/7 (Hardened S5) ===" -ForegroundColor Cyan
 
 # 1. Dump database n8n (pure UTF-8 via pg_dump -f + docker cp)
 Write-Host "[1/4] Backup database PostgreSQL 'n8n'..." -ForegroundColor Cyan
@@ -37,22 +43,46 @@ docker exec ai-cs-postgres pg_dump -U $pgUser --clean --if-exists --encoding=UTF
 docker cp ai-cs-postgres:/tmp/db-cs_support.sql $csSql
 docker exec ai-cs-postgres rm -f /tmp/db-cs_support.sql
 
-# 3. Backup volume n8n_data (deteksi nama volume via JSON mounts agar aman di PowerShell)
+# 3. Backup volume n8n_data (deteksi nama volume via JSON mounts, pinned image T3)
 Write-Host "[3/4] Backup volume 'n8n_data'..." -ForegroundColor Cyan
 $mounts = (docker inspect --format "{{json .Mounts}}" ai-cs-n8n) | ConvertFrom-Json
 $n8nVol = ($mounts | Where-Object { $_.Destination -eq "/home/node/.n8n" } | Select-Object -First 1).Name
 if ($n8nVol) {
-    docker run --rm -v "${n8nVol}:/src:ro" -v "${backupDir}:/out" postgres:16-alpine sh -c "tar czf /out/n8n_data.tar.gz -C /src ."
+    docker run --rm -v "${n8nVol}:/src:ro" -v "${backupDir}:/out" postgres:16.4-alpine sh -c "tar czf /out/n8n_data.tar.gz -C /src ."
 }
 
-# 4. Kemas seluruh folder proyek TERMASUK .env ke 1 file ZIP (ZipFile menyertakan dotfiles!)
-Write-Host "[4/4] Mengemas paket ZIP migrasi (termasuk .env & backups/)..." -ForegroundColor Cyan
-$zipPath = Join-Path (Split-Path -Parent $projectRoot) "mia-hq-migration-bundle.zip"
-if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-[System.IO.Compression.ZipFile]::CreateFromDirectory($projectRoot, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+# 4. Kemas folder proyek ke staging sementara agar .env (default) & .git tidak ikut ke ZIP
+Write-Host "[4/4] Mengemas paket ZIP migrasi (aman tanpa .env kecuali -IncludeSecrets)..." -ForegroundColor Cyan
+$stagingDir = Join-Path ([System.IO.Path]::GetTempPath()) ("mia-hq-stage-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $stagingDir -Force | Out-Null
+
+try {
+    $excludeNames = @(".git", "node_modules")
+    if (-not $IncludeSecrets) {
+        $excludeNames += ".env"
+    }
+
+    Get-ChildItem -Path $projectRoot -Force | Where-Object {
+        $excludeNames -notcontains $_.Name
+    } | ForEach-Object {
+        Copy-Item -Path $_.FullName -Destination (Join-Path $stagingDir $_.Name) -Recurse -Force
+    }
+
+    $zipPath = Join-Path (Split-Path -Parent $projectRoot) "mia-hq-migration-bundle.zip"
+    if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($stagingDir, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+}
+finally {
+    if (Test-Path $stagingDir) {
+        Remove-Item -Path $stagingDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
 
 $sizeMB = [math]::Round((Get-Item $zipPath).Length / 1MB, 2)
 Write-Host "`n[SELESAI] Paket migrasi siap dipindahkan!" -ForegroundColor Green
 Write-Host "  File ZIP : $zipPath ($sizeMB MB)" -ForegroundColor Yellow
-Write-Host "  Isi      : Kode proyek + .env + SOP + db-n8n.sql + db-cs_support.sql + n8n_data.tar.gz" -ForegroundColor White
-Write-Host "  PENTING  : Berisi .env (API keys & token). Pindahkan lewat Flashdisk/SCP/Drive pribadi — JANGAN upload publik!" -ForegroundColor Red
+if ($IncludeSecrets) {
+    Write-Host "  PERINGATAN: Anda menyertakan .env (-IncludeSecrets). Enkripsi/pindahkan lewat media offline terpercaya — JANGAN upload publik!" -ForegroundColor Red
+} else {
+    Write-Host "  Keamanan : File .env DIKECUALIKAN secara default (S5). Salin .env terpisah via channel aman (SCP / password manager)." -ForegroundColor Green
+}

@@ -1,30 +1,36 @@
-# Spesifikasi Kebutuhan & Panduan Migrasi Cloud Server — MIA HQ
+# Spesifikasi Kebutuhan & Panduan Migrasi Cloud Server — MIA HQ (Hardened v2.0)
 
-Dokumen ini merinci kebutuhan **hardware, software, jaringan, keamanan, domain/SSL, estimasi biaya, dan langkah migrasi** untuk memindahkan sistem **MIA HQ (Virtual AI Customer Support: Fonnte + Claude API + n8n + PostgreSQL + 2D Virtual Office)** ke server cloud produksi 24/7.
+Dokumen ini merinci kebutuhan **hardware, software, jaringan, keamanan (hardening penuh K1–R3), domain/SSL, estimasi biaya, dan langkah migrasi** untuk menjalankan sistem **MIA HQ (Virtual AI Customer Support: Fonnte + Claude API + n8n + PostgreSQL + 2D Virtual Office)** di server cloud produksi 24/7.
 
 ---
 
-## 1. Arsitektur Produksi di Cloud Server
+## 1. Arsitektur Produksi di Cloud Server (Hardened)
 
-Saat berjalan di Cloud VPS yang memiliki **IP Publik statis + Domain**, layanan **ngrok / Cloudflare Quick Tunnel tidak lagi diperlukan**. Trafik HTTPS ditangani langsung oleh **Reverse Proxy (Caddy atau Nginx + Let's Encrypt)** di depan container Docker.
+Saat berjalan di Cloud VPS yang memiliki **IP Publik statis + Domain**, layanan **ngrok / Cloudflare Quick Tunnel dihapus sepenuhnya** (S6). Trafik HTTPS ditangani langsung oleh **Reverse Proxy (Caddy 2 / Nginx + Let's Encrypt)** dengan isolasi ketat:
+- **Hanya** `POST /webhook/<WEBHOOK_SECRET_PATH>` yang dapat diakses publik dari Fonnte.
+- **Editor n8n (`/`) ditutup dari internet publik** (diakses hanya via SSH Tunnel / WireGuard / Tailscale VPN).
+- **Dashboard Virtual Office** wajib login (scrypt + signed `HttpOnly; SameSite=Strict; Secure` cookie + CSRF token + rate limiting), dan dapat dilapisi IP Allowlist / VPN / Caddy Basic Auth.
 
 ```text
-                        ┌──────────────────────────────────────────────────────┐
-                        │                 CLOUD SERVER (VPS)                   │
-                        │                                                      │
-  WhatsApp / Fonnte ──► │  Reverse Proxy (Caddy/Nginx :443 Auto-HTTPS)         │
-  Browser Admin     ──► │   ├── webhook.domainanda.com ─► 127.0.0.1:5678 (n8n) │
-                        │   └── office.domainanda.com  ─► 127.0.0.1:3000 (HQ)  │
-                        │            │                        │                │
-                        │            └───────────┬────────────┘                │
-                        │                        ▼                             │
-                        │        PostgreSQL 16 (ai-cs-postgres :5432 internal) │
-                        │        ├── DB: n8n        (workflow & credential)    │
-                        │        └── DB: cs_support (chat, KPI, reports)       │
-                        └──────────────────────────────────────────────────────┘
-                                     │                         │
-                                     ▼ (HTTPS 443)             ▼ (HTTPS 443)
-                             Anthropic Claude API        Fonnte WhatsApp API
+                        ┌────────────────────────────────────────────────────────────┐
+                        │                 CLOUD SERVER (VPS — Hardened)              │
+                        │                                                            │
+  WhatsApp / Fonnte ──► │  Reverse Proxy (Caddy 2 :443 Auto-HTTPS)                   │
+  (Secret Path Only)    │   ├── webhook.domainanda.com                               │
+                        │   │     • /webhook/<SECRET_32+> ─► 127.0.0.1:5678 (n8n)    │
+                        │   │     • /* (Editor n8n)       ─► 403 Blocked (VPN only)  │
+  Browser Admin     ──► │   └── office.domainanda.com     ─► 127.0.0.1:3000 (HQ)     │
+  (Login + CSRF)        │            │                            │                  │
+                        │            │ (n8n_admin)                │ (cs_office_user) │
+                        │            └─────────────┬──────────────┘                  │
+                        │                          ▼                                 │
+                        │        PostgreSQL 16.4 (ai-cs-postgres :5432 internal)     │
+                        │        ├── DB: n8n        (hanya n8n_admin)                │
+                        │        └── DB: cs_support (n8n_admin + cs_office_user)     │
+                        └────────────────────────────────────────────────────────────┘
+                                       │                         │
+                                       ▼ (HTTPS 443)             ▼ (HTTPS 443)
+                               Anthropic Claude API        Fonnte REST & Media (*.fonnte.com)
 ```
 
 ---
@@ -34,10 +40,10 @@ Saat berjalan di Cloud VPS yang memiliki **IP Publik statis + Domain**, layanan 
 ### Estimasi Pemakaian Resource per Container
 | Komponen | RAM Normal | RAM Peak (Vision / Load) | Catatan |
 | :--- | :---: | :---: | :--- |
-| `ai-cs-postgres` (PostgreSQL 16) | 100 – 200 MB | 350 MB | Menyimpan `n8n` + `cs_support` |
-| `ai-cs-n8n` (n8n Workflow Engine) | 350 – 550 MB | 900 MB | Memproses webhook, Base64 gambar Vision, & log |
-| `ai-cs-office` (Node.js 22 Virtual Office) | 70 – 120 MB | 200 MB | UI 2D HQ, KPI Meter, Reports CSV/PDF |
-| Reverse Proxy (Caddy / Nginx) | 25 – 50 MB | 80 MB | Terminasi SSL HTTPS & proteksi Basic Auth |
+| `ai-cs-postgres` (`postgres:16.4-alpine`) | 100 – 200 MB | 350 MB | Menyimpan `n8n` + `cs_support` (role terpisah) |
+| `ai-cs-n8n` (`n8nio/n8n:2.48.5`) | 350 – 550 MB | 900 MB | Webhook, Rate Limit, Vision Base64, Claude API |
+| `ai-cs-office` (`node:22.12-alpine`, non-root) | 70 – 120 MB | 200 MB | UI 2D HQ, Auth, KPI Meter, Reports CSV/PDF |
+| Reverse Proxy (Caddy 2 / Nginx) | 25 – 50 MB | 80 MB | Terminasi SSL HTTPS & isolasi path webhook |
 | OS Linux (Ubuntu) + Docker Daemon | 250 – 350 MB | 400 MB | Overhead sistem operasi |
 | **Total Estimasi** | **~0,9 – 1,3 GB** | **~1,9 GB** | *RAM 2 GB wajib tambah Swap; 4 GB jauh lebih lega* |
 
@@ -48,24 +54,22 @@ Saat berjalan di Cloud VPS yang memiliki **IP Publik statis + Domain**, layanan 
 | **CPU** | 1 – 2 vCPU | **2 vCPU** | 4 vCPU |
 | **RAM** | 2 GB *(+ 2 GB Swap wajib)* | **4 GB RAM** *(+ 2 GB Swap)* | 8 GB RAM |
 | **Storage** | 20 GB SSD | **40 GB NVMe SSD** | 80+ GB NVMe SSD |
-| **Arsitektur CPU** | `x86_64 (amd64)` atau `arm64` | **`x86_64 (amd64)` / `arm64`** | `x86_64 (amd64)` / `arm64` |
+| **Arsitektur CPU** | `amd64` / `arm64` | **`amd64 (x86_64)` / `arm64`** | `amd64` / `arm64` |
 | **Bandwidth** | 1 TB / bulan | **2+ TB / bulan (Unmetered)** | 4+ TB / bulan |
 | **Lokasi Region Ideal** | Singapura / Jakarta | **Jakarta (ID) atau Singapura (SG)** | Jakarta / Singapura |
-
-> **Catatan Region**: Pilih region **Jakarta** atau **Singapura** agar latensi webhook ke server Fonnte (Indonesia) dan koneksi API tetap rendah (< 30 ms).
 
 ---
 
 ## 3. Kebutuhan Sistem Operasi & Software
 
-| Komponen | Versi Minimum / Rekomendasi | Keterangan |
+| Komponen | Versi Pinned / Rekomendasi | Keterangan |
 | :--- | :--- | :--- |
-| **Operating System** | **Ubuntu 24.04 LTS** atau **22.04 LTS** (64-bit) | Stabil, dukungan Docker resmi & jangka panjang |
-| **Docker Engine** | `>= 24.0` | Instal via repositori resmi `get.docker.com` |
-| **Docker Compose** | **Compose Plugin v2** (`docker compose`) | Termasuk dalam paket `docker-compose-plugin` |
-| **Reverse Proxy + SSL** | **Caddy 2** *(rekomendasi)* atau **Nginx + Certbot** | SSL HTTPS otomatis (Let's Encrypt) wajib untuk Webhook Fonnte |
-| **Timezone OS** | `Asia/Jakarta` (WIB / UTC+7) | Agar laporan Daily/Weekly/Monthly dan timestamp DB akurat |
-| **Utilitas Dasar** | `curl`, `git`, `ufw`, `cron` | Untuk verifikasi healthcheck, firewall, dan backup otomatis |
+| **Operating System** | **Ubuntu 24.04 LTS** / **22.04 LTS** (64-bit) | Stabil, dukungan Docker resmi & jangka panjang |
+| **Docker Engine & Compose** | Docker `>= 24.0` + Compose Plugin v2 | Gunakan `docker-compose.prod.yml` |
+| **Pinned Docker Images (T3)** | `postgres:16.4-alpine`, `n8nio/n8n:2.48.5`, `node:22.12-alpine` | Mencegah konflik migrasi skema & supply-chain drift |
+| **Reverse Proxy + SSL** | **Caddy 2** *(rekomendasi)* atau **Nginx + Certbot** | SSL HTTPS otomatis + isolasi endpoint n8n |
+| **Timezone OS** | `Asia/Jakarta` (WIB / UTC+7) | Akurasi laporan & retensi data |
+| **Utilitas Keamanan** | `ufw`, `fail2ban`, `openssl`, `cron` | Firewall, anti-bruteforce SSH, & backup terenkripsi |
 
 ---
 
@@ -74,89 +78,104 @@ Saat berjalan di Cloud VPS yang memiliki **IP Publik statis + Domain**, layanan 
 ### A. Port Firewall (UFW / Cloud Security Group)
 | Arah | Port | Protokol | Sumber / Tujuan | Status & Fungsi |
 | :--- | :---: | :---: | :--- | :--- |
-| **Inbound** | `22` | TCP | IP Admin *(atau SSH Key only)* | Akses SSH manajemen server |
-| **Inbound** | `80` | TCP | `0.0.0.0/0` (Publik) | Tantangan SSL Let's Encrypt & redirect ke HTTPS |
-| **Inbound** | `443` | TCP | `0.0.0.0/0` (Publik) | HTTPS untuk Webhook Fonnte, n8n, & Virtual Office |
-| **Inbound** | `5678`, `3000`, `5432` | TCP | **TUTUP dari Publik** | Bind hanya ke `127.0.0.1` / jaringan internal Docker |
-| **Outbound** | `443` | TCP | `api.anthropic.com`, `api.fonnte.com`, Docker Hub | Pemanggilan Claude API, kirim/unduh media WA, pull image |
+| **Inbound** | `22` | TCP | IP Admin / VPN *(SSH Key only)* | Manajemen server & SSH Tunnel editor n8n |
+| **Inbound** | `80` | TCP | `0.0.0.0/0` (Publik) | Tantangan SSL Let's Encrypt & redirect HTTPS |
+| **Inbound** | `443` | TCP | `0.0.0.0/0` (Publik) | HTTPS untuk Webhook rahasia Fonnte & Virtual Office |
+| **Inbound** | `5678`, `3000`, `5432` | TCP | **TUTUP dari Publik** | Bind eksplisit `127.0.0.1` di Docker Compose (T1) |
+| **Outbound** | `443` | TCP | `api.anthropic.com`, `*.fonnte.com` | Claude API & Fonnte API/Media (SSRF allowlist K3) |
 
 ### B. Konfigurasi DNS Domain (2 Subdomain)
-Arahkan **A Record** berikut ke **IP Publik Cloud Server** Anda:
-
-| Subdomain | Tipe | Target | Fungsi |
+| Subdomain | Tipe | Target | Fungsi & Proteksi |
 | :--- | :---: | :--- | :--- |
-| `webhook.domainanda.com` | `A` | `<IP_PUBLIK_VPS>` | Endpoint Webhook Fonnte (`https://webhook.domainanda.com/webhook/fonnte-cs`) & Editor n8n |
-| `office.domainanda.com` | `A` | `<IP_PUBLIK_VPS>` | Dashboard **MIA HQ Virtual Office**, KPI Meter, Eskalasi Manual, Editor SOP, & Reports |
+| `webhook.domainanda.com` | `A` | `<IP_PUBLIK_VPS>` | **HANYA** `POST /webhook/<WEBHOOK_SECRET_PATH>` publik; seluruh path lain (`/` editor n8n) diblokir `403` (T2) |
+| `office.domainanda.com` | `A` | `<IP_PUBLIK_VPS>` | Dashboard **MIA HQ** dengan Login wajib (scrypt + HttpOnly cookie + CSRF + Rate Limit) |
 
 ---
 
-## 5. Keamanan & Praktik Terbaik Produksi
+## 5. Kontrol Keamanan Produksi (Ringkasan Hardening K1–R3)
 
-1. **Bind Port Docker ke Localhost Saja** di `docker-compose.yml` pada cloud server:
-   - Ubah `5678:5678` menjadi **`127.0.0.1:5678:5678`**
-   - Ubah `3000:3000` menjadi **`127.0.0.1:3000:3000`**
-   *(Sehingga port aplikasi tidak bisa ditembak langsung lewat IP mentah tanpa melalui HTTPS Reverse Proxy.)*
-2. **Lindungi Virtual Office dengan Login (Basic Auth)** di Reverse Proxy:
-   - Karena `office.domainanda.com` memiliki fitur **kirim balasan WA manual**, **eskalasi manual**, dan **edit SOP**, wajib pasang proteksi password di Caddy/Nginx atau batasi akses via IP/VPN.
-   - Sebaliknya, endpoint **`/webhook/fonnte-cs`** di `webhook.domainanda.com` **JANGAN** diberi Basic Auth karena Fonnte harus bisa mengirim POST webhook secara langsung.
-3. **Kunci Versi Image `n8n` (Jangan Pakai `:latest` di Produksi)**:
-   - Gunakan tag versi spesifik di `docker-compose.yml` (misalnya `n8nio/n8n:2.48.5`) agar tidak pernah terjadi error bentrok migrasi skema database saat server restart atau migrasi.
-4. **Backup Otomatis Harian (Cron)**:
-   - Jadwalkan `pg_dump` harian untuk database `cs_support` (riwayat chat, kategori, eskalasi) & `n8n`, plus salinan `knowledge-base/sop-knowledge-base.md` ke folder backup / object storage (S3/Google Drive).
-5. **Kredensial `.env` Wajib**:
-   - `POSTGRES_USER`, `POSTGRES_PASSWORD` (acak kuat 32+ karakter)
-   - `N8N_ENCRYPTION_KEY` (acak kuat 32+ karakter — **jangan sampai hilang**)
-   - `WEBHOOK_URL=https://webhook.domainanda.com/`
-   - `FONNTE_TOKEN`, `BOT_WHATSAPP`, `ADMIN_WHATSAPP`
-   - `ANTHROPIC_API_KEY`, `CLAUDE_MODEL=claude-sonnet-4-6`
-   - `BRAND_NAME=MIA`, `MEMORY_WINDOW_SIZE=10`, `ESCALATION_PAUSE_MINUTES=60`
+1. **Autentikasi Wajib & CSRF di Virtual Office (K1, S1, S4)**:
+   - Seluruh endpoint `/api/*` (kecuali `/api/health`, `/api/auth/login`, `/api/auth/me`) dilindungi session cookie bertanda tangan HMAC (`HttpOnly; SameSite=Strict; Secure`).
+   - Seluruh aksi `POST`/`PUT`/`DELETE` memverifikasi `Origin` (`OFFICE_ALLOWED_ORIGINS`) dan header `X-CSRF-Token`.
+   - Rate limit terpasang di backend (login `5/15m`, AI chat `20/15m`, aksi WA `30/15m`, umum `180/m`).
+2. **Keamanan Webhook & Anti-Abuse (K2, K3, T4)**:
+   - Path webhook acak `32+` karakter (`WEBHOOK_SECRET_PATH`), validasi `device === BOT_WHATSAPP`, dan rate limit `20 pesan/jam` per nomor WA di PostgreSQL.
+   - Perintah admin via WhatsApp (`/resume`, `/pause`, `/status`) **dihapus total** — seluruh kontrol dikelola via Dashboard Web terautentikasi.
+   - Unduhan media Vision memvalidasi `https://`, domain allowlist `*.fonnte.com`, menolak IP mentah/host internal/port non-443, dan mematikan HTTP redirect (`followRedirects: false`).
+   - `customer_name` disanitasi ketat (maks 40 karakter) dan dipindahkan keluar dari `systemPrompt` Claude untuk mencegah Prompt Injection.
+3. **Isolasi Infrastruktur & Rahasia (T1, T2, T5, T6, R1–R3)**:
+   - Port `5678` dan `3000` terikat `127.0.0.1` di `docker-compose.prod.yml` sehingga Docker tidak mem-bypass UFW.
+   - `N8N_BLOCK_ENV_ACCESS_IN_NODE=true`: seluruh API key di n8n disimpan di **n8n Credentials** (`Anthropic API Key` & `Fonnte API Token`), bukan dibaca dari `$env`.
+   - Role PostgreSQL terpisah: `virtual-office` memakai `cs_office_user` yang hanya berhak atas DB `cs_support` (hak ke DB `n8n` dicabut).
+   - Container `virtual-office` berjalan sebagai non-root `USER node`, mengunci dependensi dengan `package-lock.json`, dan tidak memuat Google Fonts eksternal.
+4. **Retensi Data & Backup Terenkripsi (S2, S5)**:
+   - `N8N_EXECUTIONS_DATA_SAVE_ON_SUCCESS=none` & `N8N_EXECUTIONS_DATA_MAX_AGE=24` (tidak menumpuk riwayat chat pelanggan di DB `n8n`).
+   - Pembersihan otomatis `chat_history` & `escalation_logs` yang telah selesai setelah `CHAT_RETENTION_DAYS` (default `90` hari).
+   - Backup harian memakai `scripts/backup-prod-db.sh` dengan enkripsi **AES-256-CBC (PBKDF2)** dan tidak pernah menyertakan `.env` dalam arsip mentah.
 
 ---
 
-## 6. Contoh Konfigurasi Reverse Proxy (`Caddyfile` — Auto HTTPS)
-
-Dengan **Caddy**, sertifikat SSL Let's Encrypt dibuat dan diperpanjang **100% otomatis**:
+## 6. Contoh Konfigurasi Reverse Proxy (`/etc/caddy/Caddyfile` — Hardened T2)
 
 ```caddyfile
 webhook.domainanda.com {
-    reverse_proxy 127.0.0.1:5678
+    # Hanya izinkan endpoint webhook rahasia dari Fonnte (T2 & K2)
+    @fonnte_webhook {
+        method POST
+        path /webhook/GANTI_DENGAN_WEBHOOK_SECRET_PATH_32CHAR
+    }
+    handle @fonnte_webhook {
+        reverse_proxy 127.0.0.1:5678
+    }
+
+    # Blokir editor n8n & path lain dari internet publik!
+    # Akses editor n8n melalui SSH Tunnel: ssh -L 5678:127.0.0.1:5678 user@<IP_VPS>
+    handle {
+        respond "Forbidden" 403
+    }
 }
 
 office.domainanda.com {
-    basic_auth {
-        # Generate hash dengan perintah: caddy hash-password --plaintext 'PasswordKuatAnda'
-        admin $2a$14$GANTI_DENGAN_HASH_PASSWORD_CADDY
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "same-origin"
     }
+    # Opsional (defense-in-depth): batasi IP kantor/VPN dengan @allowed remote_ip ...
     reverse_proxy 127.0.0.1:3000
 }
 ```
 
 ---
 
-## 7. Estimasi Biaya Operasional Bulanan
+## 7. Urutan Deployment & Migrasi Produksi
 
-| Komponen | Estimasi Biaya / Bulan | Keterangan |
-| :--- | :--- | :--- |
-| **Cloud VPS (2 vCPU, 4 GB RAM, 40 GB SSD)** | **Rp100.000 – Rp250.000** (~$6–$15) | DigitalOcean, Hetzner, Vultr, Biznet Gio, IDCloudHost, atau Rumahweb VPS |
-| **Fonnte WhatsApp Gateway (Paket Super)** | Sesuai paket aktif Fonnte | Wajib Paket Super untuk dukungan Webhook + Media |
-| **Anthropic Claude API (`claude-sonnet-4-6`)** | **Pay-as-you-go** (~$5–$25 / 1.000–5.000 chat) | Sangat hemat berkat *Windowing 10 pesan*; bisa pakai `claude-haiku-4-5-20251001` jika ingin lebih hemat |
-| **SSL & Reverse Proxy (Caddy + Let's Encrypt)** | **Rp0 (Gratis)** | Otomatis & permanen tanpa ngrok |
-
----
-
-## 8. Ringkasan Urutan Migrasi ke Cloud Server
-
-1. **Siapkan Cloud VPS** (Ubuntu 24.04 LTS, 2 vCPU / 4 GB RAM) → install **Docker + Docker Compose + Caddy** → aktifkan UFW (`22`, `80`, `443`).
-2. **Arahkan DNS** `webhook.domainanda.com` & `office.domainanda.com` ke IP Publik server.
-3. **Backup data terbaru dari PC 24/7** (`backups/db-cs_support.sql` + folder proyek + `.env`) lalu transfer via `scp` / SFTP ke server cloud.
-4. **Update `.env` di Cloud Server**:
-   - Ubah `WEBHOOK_URL=https://webhook.domainanda.com/`
-   - Hapus/kosongkan `NGROK_AUTHTOKEN` (tidak dipakai lagi)
-5. **Jalankan stack tanpa ngrok**:
+1. **Siapkan Cloud VPS** (Ubuntu 24.04 LTS, 2 vCPU / 4 GB RAM, 40 GB NVMe) → pasang Docker Engine, Compose v2, Caddy 2, UFW (`22`, `80`, `443`), Fail2ban, & Swap 2 GB.
+2. **Arahkan DNS** `webhook.domainanda.com` dan `office.domainanda.com` ke IP Publik server.
+3. **Clone repo & siapkan `.env` baru** (jangan salin kredensial lemah lama):
    ```bash
-   docker compose up -d --build
+   git clone https://github.com/madoo-tech/mia-hq.git /opt/mia-hq
+   cd /opt/mia-hq
+   cp .env.example .env
+   node scripts/hash-password.js "PasswordKuatAdminMin12Char!"
+   # Isi semua secret acak (POSTGRES_PASSWORD, OFFICE_DB_PASSWORD, N8N_ENCRYPTION_KEY,
+   # WEBHOOK_SECRET_PATH, OFFICE_ADMIN_PASSWORD_HASH, OFFICE_SESSION_SECRET,
+   # OFFICE_ALLOWED_ORIGINS=https://office.domainanda.com, COOKIE_SECURE=true)
+   chmod 600 .env
    ```
-   *(Restore `db-cs_support.sql` ke `cs_support`, lalu impor credential Postgres & `ai-cs-whatsapp-workflow.json` bersih ke `n8n` agar cocok 100% dengan versi `n8n` di server cloud.)*
-6. **Update 1 baris di Dashboard Fonnte (`md.fonnte.com`)**:
-   - Ubah Webhook URL menjadi: `https://webhook.domainanda.com/webhook/fonnte-cs` → **Save**.
-7. **Matikan container di PC lokal lama** (`docker compose --profile ngrok down`) dan verifikasi chat WhatsApp live + `https://office.domainanda.com`!
+4. **Jalankan stack produksi**:
+   ```bash
+   docker compose -f docker-compose.prod.yml up -d --build
+   ```
+5. **Konfigurasi n8n via SSH Tunnel** (`ssh -L 5678:127.0.0.1:5678 user@<IP_VPS>` lalu buka `http://localhost:5678`):
+   - Buat 3 n8n Credentials: `PostgreSQL CS Memory`, `Anthropic API Key` (`x-api-key`), `Fonnte API Token` (`Authorization`).
+   - Impor `n8n/workflows/ai-cs-whatsapp-workflow.json`, set `Webhook Fonnte` path = `<WEBHOOK_SECRET_PATH>`, isi `CONFIG.botPhone` & `CONFIG.adminPhone`, lalu aktifkan workflow.
+6. **Pasang `Caddyfile`** di atas (`sudo systemctl reload caddy`) dan arahkan **Dashboard Fonnte** ke `https://webhook.domainanda.com/webhook/<WEBHOOK_SECRET_PATH>`.
+7. **Aktifkan Cron Backup Terenkripsi** (jam 02:00 WIB setiap hari):
+   ```bash
+   sudo sh -c 'openssl rand -base64 32 > /root/.mia-backup-pass && chmod 600 /root/.mia-backup-pass'
+   chmod +x /opt/mia-hq/scripts/backup-prod-db.sh
+   # Tambahkan ke crontab -e:
+   # 0 2 * * * BACKUP_PASSPHRASE_FILE=/root/.mia-backup-pass /opt/mia-hq/scripts/backup-prod-db.sh >> /var/log/mia-backup.log 2>&1
+   ```

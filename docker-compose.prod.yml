@@ -1,0 +1,119 @@
+# ============================================================================
+# DOCKER COMPOSE PRODUKSI (HARDENED — CLOUD SERVER 24/7)
+# Menutup temuan: T1 (bind 127.0.0.1), T2 (block env access di n8n), T3 (pinned
+# image versions), T5 (user DB terpisah), T6 (fail-fast secrets), S6 (tanpa
+# profil tunnel/ngrok publik).
+# ============================================================================
+
+services:
+  postgres:
+    image: postgres:16.4-alpine
+    container_name: ai-cs-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER wajib diisi di .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD wajib diisi di .env}
+      POSTGRES_DB: ${POSTGRES_DB:-n8n}
+      OFFICE_DB_USER: ${OFFICE_DB_USER:-cs_office_user}
+      OFFICE_DB_PASSWORD: ${OFFICE_DB_PASSWORD:?OFFICE_DB_PASSWORD wajib diisi di .env}
+      TZ: ${GENERIC_TIMEZONE:-Asia/Jakarta}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/01-init-cs-memory.sh:/docker-entrypoint-initdb.d/01-init-cs-memory.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:?POSTGRES_USER wajib diisi} -d ${POSTGRES_DB:-n8n}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ai-cs-net
+
+  n8n:
+    image: n8nio/n8n:2.48.5
+    container_name: ai-cs-n8n
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # T1: Bind HANYA ke localhost (127.0.0.1) agar Docker tidak melewati firewall UFW
+    ports:
+      - "127.0.0.1:${N8N_PORT:-5678}:5678"
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: ${POSTGRES_DB:-n8n}
+      DB_POSTGRESDB_USER: ${POSTGRES_USER:?POSTGRES_USER wajib diisi di .env}
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD wajib diisi di .env}
+
+      N8N_HOST: ${N8N_HOST:-localhost}
+      N8N_PORT: 5678
+      N8N_PROTOCOL: ${N8N_PROTOCOL:-https}
+      WEBHOOK_URL: ${WEBHOOK_URL:?WEBHOOK_URL wajib diisi di .env}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?N8N_ENCRYPTION_KEY wajib diisi di .env}
+      N8N_PROXY_HOPS: "1"
+      GENERIC_TIMEZONE: ${GENERIC_TIMEZONE:-Asia/Jakarta}
+      TZ: ${GENERIC_TIMEZONE:-Asia/Jakarta}
+
+      # T2: Blokir akses $env di dalam node n8n; simpan API Key/Token di n8n Credentials!
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "true"
+      NODE_FUNCTION_ALLOW_BUILTIN: "fs"
+
+      # S2: Retensi eksekusi pendek (24 jam) & tidak menyimpan payload sukses
+      N8N_EXECUTIONS_DATA_PRUNE: "true"
+      N8N_EXECUTIONS_DATA_MAX_AGE: "24"
+      N8N_EXECUTIONS_DATA_SAVE_ON_SUCCESS: "none"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./knowledge-base:/data/knowledge-base:ro
+    networks:
+      - ai-cs-net
+
+  virtual-office:
+    build:
+      context: ./virtual-office
+    container_name: ai-cs-office
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # T1: Bind HANYA ke localhost (127.0.0.1); akses publik hanya lewat Reverse Proxy HTTPS
+    ports:
+      - "127.0.0.1:${OFFICE_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      # T5: Gunakan role DB terpisah yang hanya memiliki akses ke cs_support
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: ${CS_MEMORY_DB:-cs_support}
+      PGUSER: ${OFFICE_DB_USER:-cs_office_user}
+      PGPASSWORD: ${OFFICE_DB_PASSWORD:?OFFICE_DB_PASSWORD wajib diisi di .env}
+
+      # K1 & S1: Autentikasi Dashboard & CSRF
+      OFFICE_ADMIN_USER: ${OFFICE_ADMIN_USER:?OFFICE_ADMIN_USER wajib diisi di .env}
+      OFFICE_ADMIN_PASSWORD_HASH: ${OFFICE_ADMIN_PASSWORD_HASH:?OFFICE_ADMIN_PASSWORD_HASH wajib diisi di .env}
+      OFFICE_SESSION_SECRET: ${OFFICE_SESSION_SECRET:?OFFICE_SESSION_SECRET wajib diisi di .env}
+      OFFICE_ALLOWED_ORIGINS: ${OFFICE_ALLOWED_ORIGINS:?OFFICE_ALLOWED_ORIGINS wajib diisi di .env}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+
+      BRAND_NAME: ${BRAND_NAME:-MIA}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-4-6}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?ANTHROPIC_API_KEY wajib diisi di .env}
+      FONNTE_TOKEN: ${FONNTE_TOKEN:?FONNTE_TOKEN wajib diisi di .env}
+      ADMIN_WHATSAPP: ${ADMIN_WHATSAPP:?ADMIN_WHATSAPP wajib diisi di .env}
+      CHAT_RETENTION_DAYS: ${CHAT_RETENTION_DAYS:-90}
+      KB_PATH: /data/knowledge-base/sop-knowledge-base.md
+      TZ: ${GENERIC_TIMEZONE:-Asia/Jakarta}
+    volumes:
+      - ./knowledge-base:/data/knowledge-base
+    networks:
+      - ai-cs-net
+
+volumes:
+  postgres_data:
+  n8n_data:
+
+networks:
+  ai-cs-net:
+    driver: bridge

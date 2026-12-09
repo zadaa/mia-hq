@@ -1,6 +1,11 @@
 // Frontend controller for MIA Virtual AI Customer Support HQ
+// Hardened: Mandatory Auth (K1), CSRF Token Header (S1), Zero Inline Handlers & Full Escaping (K4)
 
 const state = {
+  authenticated: false,
+  currentUser: '',
+  csrfToken: '',
+  pollTimer: null,
   activeTab: 'office',
   chatMode: 'agent', // 'agent' | 'whatsapp'
   selectedAgentId: 'mia',
@@ -18,6 +23,14 @@ const state = {
 };
 
 const els = {
+  loginOverlay: document.getElementById('loginOverlay'),
+  loginForm: document.getElementById('loginForm'),
+  loginUser: document.getElementById('loginUser'),
+  loginPass: document.getElementById('loginPass'),
+  loginError: document.getElementById('loginError'),
+  loginSubmitBtn: document.getElementById('loginSubmitBtn'),
+  logoutBtn: document.getElementById('logoutBtn'),
+  logoutLabel: document.getElementById('logoutLabel'),
   brandLogo: document.getElementById('brandLogo'),
   metricMessages: document.getElementById('metricMessages'),
   metricEscalations: document.getElementById('metricEscalations'),
@@ -56,11 +69,14 @@ const els = {
   sendBtn: document.getElementById('sendBtn')
 };
 
+// K4: Escape ALL 5 HTML-sensitive characters including single & double quotes
 function escapeHtml(str) {
-  return String(str || '')
+  return String(str ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function formatTime(iso) {
@@ -80,21 +96,136 @@ function renderCategoryBadge(cat) {
     human_error: '🙋 HUMAN ERROR',
     umum: '💬 UMUM'
   };
-  const label = map[cat] || cat.toUpperCase();
-  return `<span class="cat-pill ${escapeHtml(cat)}">${label}</span>`;
+  const safeCat = ['bug', 'nanya_data', 'human_error', 'umum'].includes(cat) ? cat : 'umum';
+  const label = map[safeCat] || escapeHtml(String(cat).toUpperCase());
+  return `<span class="cat-pill ${safeCat}">${label}</span>`;
 }
 
+// ============================================================================
+// AUTHENTICATED & CSRF-PROTECTED FETCH WRAPPER (K1, S1)
+// ============================================================================
+function showLoginOverlay(message = '') {
+  state.authenticated = false;
+  state.csrfToken = '';
+  state.currentUser = '';
+  if (state.pollTimer) {
+    clearInterval(state.pollTimer);
+    state.pollTimer = null;
+  }
+  if (els.loginError) els.loginError.textContent = message;
+  if (els.loginOverlay) els.loginOverlay.classList.remove('hidden');
+  if (els.loginPass) els.loginPass.value = '';
+  if (els.loginUser) els.loginUser.focus();
+}
+
+function onAuthenticated(user, csrfToken) {
+  state.authenticated = true;
+  state.currentUser = user || 'admin';
+  state.csrfToken = csrfToken || '';
+  if (els.logoutLabel) els.logoutLabel.textContent = `Log Out (${state.currentUser})`;
+  if (els.loginError) els.loginError.textContent = '';
+  if (els.loginOverlay) els.loginOverlay.classList.add('hidden');
+
+  loadState();
+  loadSessions();
+
+  if (state.pollTimer) clearInterval(state.pollTimer);
+  state.pollTimer = setInterval(() => {
+    if (!state.authenticated) return;
+    loadState();
+    if (state.chatMode === 'whatsapp' && state.selectedSessionId) {
+      loadSessionMessages(state.selectedSessionId);
+    } else if (state.activeTab === 'chats' || state.activeTab === 'escalations') {
+      loadSessions();
+    }
+  }, 3000);
+}
+
+async function apiFetch(url, options = {}) {
+  const method = String(options.method || 'GET').toUpperCase();
+  const headers = Object.assign({}, options.headers || {});
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && state.csrfToken) {
+    headers['X-CSRF-Token'] = state.csrfToken;
+  }
+  const res = await fetch(url, {
+    ...options,
+    method,
+    headers,
+    credentials: 'same-origin'
+  });
+  if (res.status === 401 && !url.startsWith('/api/auth/')) {
+    showLoginOverlay('Sesi login berakhir. Silakan masuk kembali.');
+  }
+  return res;
+}
+
+async function checkAuth() {
+  try {
+    const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
+    const data = await res.json().catch(() => ({ authenticated: false }));
+    if (data.authenticated) {
+      onAuthenticated(data.user, data.csrfToken);
+    } else {
+      showLoginOverlay('');
+    }
+  } catch {
+    showLoginOverlay('Tidak dapat terhubung ke server MIA HQ.');
+  }
+}
+
+if (els.loginForm) {
+  els.loginForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const username = (els.loginUser?.value || '').trim();
+    const password = els.loginPass?.value || '';
+    if (!username || !password) return;
+
+    els.loginSubmitBtn.disabled = true;
+    els.loginError.textContent = 'Memverifikasi kredensial...';
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ username, password })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        els.loginError.textContent = data.error || 'Login gagal.';
+        return;
+      }
+      onAuthenticated(data.user, data.csrfToken);
+    } catch {
+      els.loginError.textContent = 'Gagal menghubungi server.';
+    } finally {
+      els.loginSubmitBtn.disabled = false;
+    }
+  });
+}
+
+if (els.logoutBtn) {
+  els.logoutBtn.addEventListener('click', async () => {
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+    } catch {}
+    showLoginOverlay('Anda telah keluar dari MIA HQ.');
+  });
+}
+
+// ============================================================================
+// NAVIGATION & CHAT MODE
+// ============================================================================
 function switchTab(tab) {
   state.activeTab = tab;
   document.querySelectorAll('.nav-item[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${tab}`));
+  if (!state.authenticated) return;
   if (tab === 'kb') loadKnowledgeBase();
   if (tab === 'chats' || tab === 'escalations') loadSessions();
   if (tab === 'kpi') renderKpiBoard();
   if (tab === 'reports') loadReport();
 }
 
-// Navigation tabs
 document.querySelectorAll('.nav-item[data-tab]').forEach((btn) => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
@@ -114,7 +245,6 @@ if (els.refreshKpiBtn) {
   els.refreshKpiBtn.addEventListener('click', () => loadState());
 }
 
-// Chat mode tabs (Agent vs Live WA)
 document.querySelectorAll('.mode-tab').forEach((btn) => {
   btn.addEventListener('click', () => {
     setChatMode(btn.dataset.mode);
@@ -206,10 +336,13 @@ function renderAgentChat() {
   els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
 }
 
-// Fetch live HQ telemetry from PostgreSQL
+// ============================================================================
+// TELEMETRY & RENDERING (ZERO INLINE onclick — DELEGATED VIA data-action)
+// ============================================================================
 async function loadState() {
+  if (!state.authenticated) return;
   try {
-    const res = await fetch('/api/state');
+    const res = await apiFetch('/api/state');
     if (!res.ok) return;
     const data = await res.json();
 
@@ -241,34 +374,30 @@ function renderAgentsGrid() {
     .map((a) => {
       const kpi = a.kpi || { score: 0, summary: '' };
       const tier = kpiTier(kpi.score);
+      const safeStatus = ['working', 'idle', 'alert'].includes(a.status) ? a.status : 'idle';
       return `
-      <div class="agent-card ${a.status}">
+      <div class="agent-card ${safeStatus}">
         <div style="display:flex; justify-content:space-between; align-items:center;">
           <strong>${escapeHtml(a.name)}</strong>
-          <span class="status-pill ${a.status}">${a.status.toUpperCase()}</span>
+          <span class="status-pill ${safeStatus}">${escapeHtml(safeStatus.toUpperCase())}</span>
         </div>
         <div style="font-size:12px; color:#9aa9cf;">${escapeHtml(a.role)}</div>
         <div>
           <div style="display:flex; justify-content:space-between; font-size:11px; margin-bottom:4px;">
             <span>KPI Score</span>
-            <strong style="color:#7ee3ff;">${kpi.score}%</strong>
+            <strong style="color:#7ee3ff;">${Number(kpi.score || 0)}%</strong>
           </div>
-          <div class="kpi-bar-outer"><div class="kpi-bar-inner ${tier}" style="width:${kpi.score}%"></div></div>
+          <div class="kpi-bar-outer"><div class="kpi-bar-inner ${tier}" style="width:${Number(kpi.score || 0)}%"></div></div>
         </div>
         <div style="font-size:12px;">💬 ${escapeHtml(kpi.summary || a.bubble)}</div>
         <div class="btn-row">
-          <button class="pixel-btn small" onclick="window.__focusAgent('${a.id}')">💬 Chat</button>
-          <button class="pixel-btn primary small" onclick="window.__openAgentKpi('${a.id}')">🏆 Lihat KPI</button>
+          <button type="button" class="pixel-btn small" data-action="focus-agent" data-agent-id="${escapeHtml(a.id)}">💬 Chat</button>
+          <button type="button" class="pixel-btn primary small" data-action="open-agent-kpi" data-agent-id="${escapeHtml(a.id)}">🏆 Lihat KPI</button>
         </div>
       </div>`;
     })
     .join('');
 }
-
-window.__openAgentKpi = (id) => {
-  if (els.kpiFilterSelect) els.kpiFilterSelect.value = id;
-  switchTab('kpi');
-};
 
 function renderKpiBoard() {
   if (!els.kpiList) return;
@@ -286,6 +415,7 @@ function renderKpiBoard() {
     .map((a) => {
       const kpi = a.kpi || { score: 0, label: 'KPI', summary: '', metrics: [], activities: [] };
       const tier = kpiTier(kpi.score);
+      const safeStatus = ['working', 'idle', 'alert'].includes(a.status) ? a.status : 'idle';
       const metricsHtml = (kpi.metrics || [])
         .map((m) => `
           <div class="kpi-metric-box">
@@ -301,7 +431,7 @@ function renderKpiBoard() {
             <div class="kpi-act-item ${escapeHtml(act.badge || '')}">
               <div class="kpi-act-top">
                 <span>${escapeHtml(act.title)} ${act.category ? renderCategoryBadge(act.category) : ''}</span>
-                <span style="font-size:10px; color:#9aa9cf;">${formatTime(act.time)}</span>
+                <span style="font-size:10px; color:#9aa9cf;">${escapeHtml(formatTime(act.time))}</span>
               </div>
               <div class="kpi-act-detail">${escapeHtml(act.detail)}</div>
             </div>
@@ -309,20 +439,20 @@ function renderKpiBoard() {
         : '<div class="kpi-act-detail" style="padding:4px 0;">Belum ada aktivitas tercatat untuk karyawan ini.</div>';
 
       return `
-        <div class="kpi-card ${a.status}">
+        <div class="kpi-card ${safeStatus}">
           <div class="kpi-card-top">
             <div>
               <strong style="font-size:15px;">${escapeHtml(a.name)}</strong>
               <span style="font-size:12px; color:#9aa9cf; margin-left:6px;">${escapeHtml(a.role)}</span>
             </div>
             <div class="btn-row">
-              <span class="status-pill ${a.status}">${a.status.toUpperCase()}</span>
-              <span class="kpi-score-badge ${tier}">${kpi.score}%</span>
+              <span class="status-pill ${safeStatus}">${escapeHtml(safeStatus.toUpperCase())}</span>
+              <span class="kpi-score-badge ${tier}">${Number(kpi.score || 0)}%</span>
             </div>
           </div>
 
           <div class="kpi-bar-outer">
-            <div class="kpi-bar-inner ${tier}" style="width:${kpi.score}%"></div>
+            <div class="kpi-bar-inner ${tier}" style="width:${Number(kpi.score || 0)}%"></div>
           </div>
 
           <div style="font-size:12px; color:#dce5ff;">${escapeHtml(kpi.summary)}</div>
@@ -339,31 +469,26 @@ function renderKpiBoard() {
     .join('');
 }
 
-window.__focusAgent = (id) => {
-  selectAgent(id);
-  setChatMode('agent');
-};
-
 function renderAnalytics(data) {
   state.lastAnalyticsData = data;
   const cats = data.categories || { bug: 0, nanya_data: 0, human_error: 0, umum: 0 };
 
   els.analyticsCards.innerHTML = `
-    <div class="stat-card" style="cursor:pointer; border-color:#ff4f6d;" onclick="window.__filterAnalyticsCat('bug')">
+    <div class="stat-card" style="cursor:pointer; border-color:#ff4f6d;" data-action="filter-analytics-cat" data-cat="bug">
       <div>🐛 Bugs / Error Sistem</div>
-      <div class="stat-num" style="color:#ff8ca1;">${cats.bug || 0}</div>
+      <div class="stat-num" style="color:#ff8ca1;">${Number(cats.bug || 0)}</div>
     </div>
-    <div class="stat-card" style="cursor:pointer; border-color:#4ca8f5;" onclick="window.__filterAnalyticsCat('nanya_data')">
+    <div class="stat-card" style="cursor:pointer; border-color:#4ca8f5;" data-action="filter-analytics-cat" data-cat="nanya_data">
       <div>📊 Data</div>
-      <div class="stat-num" style="color:#8ad4ff;">${cats.nanya_data || 0}</div>
+      <div class="stat-num" style="color:#8ad4ff;">${Number(cats.nanya_data || 0)}</div>
     </div>
-    <div class="stat-card" style="cursor:pointer; border-color:#f5b942;" onclick="window.__filterAnalyticsCat('human_error')">
+    <div class="stat-card" style="cursor:pointer; border-color:#f5b942;" data-action="filter-analytics-cat" data-cat="human_error">
       <div>🙋 Human Error</div>
-      <div class="stat-num" style="color:#ffd67a;">${cats.human_error || 0}</div>
+      <div class="stat-num" style="color:#ffd67a;">${Number(cats.human_error || 0)}</div>
     </div>
     <div class="stat-card">
       <div>🚨 Eskalasi Aktif</div>
-      <div class="stat-num" style="color:${data.stats.activeEscalations > 0 ? '#ff4f6d' : '#2ee55c'}">${data.stats.activeEscalations}</div>
+      <div class="stat-num" style="color:${data.stats.activeEscalations > 0 ? '#ff4f6d' : '#2ee55c'}">${Number(data.stats.activeEscalations || 0)}</div>
     </div>
   `;
 
@@ -378,7 +503,7 @@ function renderAnalytics(data) {
 
   els.activityFeed.innerHTML = filtered
     .map((c) => `
-      <div class="session-card" onclick="window.__openWaSession('${escapeHtml(c.session_id)}')">
+      <div class="session-card" data-action="open-wa-session" data-session-id="${escapeHtml(c.session_id)}">
         <div class="session-info">
           <div class="session-title">
             ${escapeHtml(c.customer_name || c.session_id)}
@@ -386,18 +511,11 @@ function renderAnalytics(data) {
           </div>
           <div class="session-preview">${escapeHtml(c.message)}</div>
         </div>
-        <div style="font-size:11px; color:#9aa9cf;">${formatTime(c.timestamp)}</div>
+        <div style="font-size:11px; color:#9aa9cf;">${escapeHtml(formatTime(c.timestamp))}</div>
       </div>
     `)
     .join('');
 }
-
-window.__filterAnalyticsCat = (cat) => {
-  if (els.analyticsCategoryFilter) {
-    els.analyticsCategoryFilter.value = els.analyticsCategoryFilter.value === cat ? 'all' : cat;
-  }
-  if (state.lastAnalyticsData) renderAnalytics(state.lastAnalyticsData);
-};
 
 if (els.analyticsCategoryFilter) {
   els.analyticsCategoryFilter.addEventListener('change', () => {
@@ -411,13 +529,13 @@ if (els.chatCategoryFilter) {
 
 // Load WhatsApp sessions
 async function loadSessions() {
+  if (!state.authenticated) return;
   try {
-    const res = await fetch('/api/sessions');
+    const res = await apiFetch('/api/sessions');
     if (!res.ok) return;
     const data = await res.json();
     state.sessions = data.sessions || [];
 
-    // Update dropdown in right panel
     const prev = state.selectedSessionId;
     if (state.sessions.length === 0) {
       els.waSessionSelect.innerHTML = '<option value="">Belum ada chat WA</option>';
@@ -452,7 +570,7 @@ function renderSessionsLists() {
     els.sessionsList.innerHTML = filteredSessions
       .map((s) => `
         <div class="session-card ${s.is_bot_paused ? 'escalated' : ''}">
-          <div class="session-info" onclick="window.__openWaSession('${escapeHtml(s.session_id)}')">
+          <div class="session-info" data-action="open-wa-session" data-session-id="${escapeHtml(s.session_id)}">
             <div class="session-title">
               ${escapeHtml(s.customer_name)} <span style="font-weight:400; color:#9aa9cf;">(${escapeHtml(s.session_id)})</span>
               ${renderCategoryBadge(s.last_category)}
@@ -462,8 +580,8 @@ function renderSessionsLists() {
           <div class="btn-row">
             <span class="status-pill ${s.is_bot_paused ? 'alert' : 'working'}">${s.is_bot_paused ? 'PAUSED (HUMAN)' : 'AI ACTIVE'}</span>
             ${s.is_bot_paused
-              ? `<button class="pixel-btn primary small" onclick="event.stopPropagation(); window.__togglePause('${escapeHtml(s.session_id)}', false)">▶ Resume AI</button>`
-              : `<button class="pixel-btn danger small" onclick="event.stopPropagation(); window.__openEscalateModal('${escapeHtml(s.session_id)}', '${escapeHtml(s.customer_name)}')">🚨 Eskalasi</button>`
+              ? `<button type="button" class="pixel-btn primary small" data-action="toggle-pause" data-session-id="${escapeHtml(s.session_id)}" data-pause="false">▶ Resume AI</button>`
+              : `<button type="button" class="pixel-btn danger small" data-action="open-escalate-modal" data-session-id="${escapeHtml(s.session_id)}" data-customer-name="${escapeHtml(s.customer_name)}">🚨 Eskalasi</button>`
             }
           </div>
         </div>
@@ -478,13 +596,13 @@ function renderSessionsLists() {
     els.escalationsList.innerHTML = escalated
       .map((s) => `
         <div class="session-card escalated">
-          <div class="session-info" onclick="window.__openWaSession('${escapeHtml(s.session_id)}')">
+          <div class="session-info" data-action="open-wa-session" data-session-id="${escapeHtml(s.session_id)}">
             <div class="session-title">🚨 ${escapeHtml(s.customer_name)} (${escapeHtml(s.session_id)}) ${renderCategoryBadge(s.last_category)}</div>
             <div class="session-preview">Alasan: ${escapeHtml(s.escalation_reason || 'Eskalasi ke Admin')}</div>
           </div>
           <div class="btn-row">
-            <button class="pixel-btn small" onclick="window.__openWaSession('${escapeHtml(s.session_id)}')">💬 Balas</button>
-            <button class="pixel-btn primary small" onclick="window.__togglePause('${escapeHtml(s.session_id)}', false)">▶ Resume AI</button>
+            <button type="button" class="pixel-btn small" data-action="open-wa-session" data-session-id="${escapeHtml(s.session_id)}">💬 Balas</button>
+            <button type="button" class="pixel-btn primary small" data-action="toggle-pause" data-session-id="${escapeHtml(s.session_id)}" data-pause="false">▶ Resume AI</button>
           </div>
         </div>
       `)
@@ -492,34 +610,72 @@ function renderSessionsLists() {
   }
 }
 
-window.__openWaSession = (sessionId) => {
+function openWaSession(sessionId) {
+  if (!sessionId) return;
   state.selectedSessionId = sessionId;
   state.lastRenderedWaSig = '';
   els.waSessionSelect.value = sessionId;
   setChatMode('whatsapp');
   loadSessionMessages(sessionId, true);
-};
+}
 
-window.__togglePause = async (sessionId, pause) => {
-  await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/toggle-pause`, {
+async function togglePauseSession(sessionId, pause) {
+  if (!sessionId) return;
+  await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/toggle-pause`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pause })
+    body: JSON.stringify({ pause: Boolean(pause) })
   });
   await Promise.all([loadState(), loadSessions()]);
   if (state.chatMode === 'whatsapp' && state.selectedSessionId === sessionId) {
     loadSessionMessages(sessionId);
   }
-};
+}
+
+// K4: Single delegated click handler replacing all inline onclick attributes
+document.addEventListener('click', (e) => {
+  const target = e.target.closest('[data-action]');
+  if (!target) return;
+
+  const action = target.dataset.action;
+  if (action === 'focus-agent') {
+    const id = target.dataset.agentId;
+    if (id) {
+      selectAgent(id);
+      setChatMode('agent');
+    }
+  } else if (action === 'open-agent-kpi') {
+    const id = target.dataset.agentId;
+    if (id) {
+      if (els.kpiFilterSelect) els.kpiFilterSelect.value = id;
+      switchTab('kpi');
+    }
+  } else if (action === 'filter-analytics-cat') {
+    const cat = target.dataset.cat;
+    if (cat && els.analyticsCategoryFilter) {
+      els.analyticsCategoryFilter.value = els.analyticsCategoryFilter.value === cat ? 'all' : cat;
+      if (state.lastAnalyticsData) renderAnalytics(state.lastAnalyticsData);
+    }
+  } else if (action === 'open-wa-session') {
+    openWaSession(target.dataset.sessionId);
+  } else if (action === 'toggle-pause') {
+    e.stopPropagation();
+    togglePauseSession(target.dataset.sessionId, target.dataset.pause === 'true');
+  } else if (action === 'open-escalate-modal') {
+    e.stopPropagation();
+    openEscalateModal(target.dataset.sessionId, target.dataset.customerName || '');
+  }
+});
 
 async function loadSessionMessages(sessionId, forceScroll = false) {
+  if (!state.authenticated) return;
   if (!sessionId) {
     state.lastRenderedWaSig = '';
     els.chatMessages.innerHTML = '<div class="empty-state">Pilih sesi WhatsApp terlebih dahulu.</div>';
     return;
   }
   try {
-    const res = await fetch(`/api/messages/${encodeURIComponent(sessionId)}`);
+    const res = await apiFetch(`/api/messages/${encodeURIComponent(sessionId)}`);
     if (!res.ok) return;
     const data = await res.json();
     const isPaused = Boolean(data.session && data.session.is_bot_paused);
@@ -533,7 +689,6 @@ async function loadSessionMessages(sessionId, forceScroll = false) {
     const lastMsg = msgs[msgs.length - 1];
     const sig = `${sessionId}:${msgs.length}:${lastMsg ? lastMsg.id : 0}`;
 
-    // Jika tidak ada pesan baru & bukan pindah sesi, JANGAN render ulang agar posisi scroll & seleksi teks tidak terganggu
     if (!forceScroll && state.lastRenderedWaSig === sig) {
       return;
     }
@@ -561,7 +716,7 @@ async function loadSessionMessages(sessionId, forceScroll = false) {
           <div class="msg ${cls}">
             <div class="msg-sender">${escapeHtml(label)} ${m.category ? renderCategoryBadge(m.category) : ''}</div>
             <div class="msg-text">${escapeHtml(m.message)}</div>
-            <div class="msg-time">${formatTime(m.timestamp)}${m.sentiment ? ' • ' + escapeHtml(m.sentiment) : ''}</div>
+            <div class="msg-time">${escapeHtml(formatTime(m.timestamp))}${m.sentiment ? ' • ' + escapeHtml(m.sentiment) : ''}</div>
           </div>
         `;
       })
@@ -585,7 +740,7 @@ els.waSessionSelect.addEventListener('change', () => {
 els.togglePauseBtn.addEventListener('click', () => {
   if (!state.selectedSessionId) return;
   const currentlyPaused = els.togglePauseBtn.dataset.paused === 'true';
-  window.__togglePause(state.selectedSessionId, !currentlyPaused);
+  togglePauseSession(state.selectedSessionId, !currentlyPaused);
 });
 
 // ============================================================================
@@ -602,7 +757,7 @@ const escModal = {
   sessionId: ''
 };
 
-window.__openEscalateModal = (sessionId, customerName = '') => {
+function openEscalateModal(sessionId, customerName = '') {
   if (!sessionId) {
     alert('Pilih sesi WhatsApp terlebih dahulu.');
     return;
@@ -615,7 +770,7 @@ window.__openEscalateModal = (sessionId, customerName = '') => {
   escModal.status.textContent = '';
   escModal.backdrop.classList.remove('hidden');
   escModal.reasonInput.focus();
-};
+}
 
 function closeEscalateModal() {
   escModal.backdrop.classList.add('hidden');
@@ -624,7 +779,7 @@ function closeEscalateModal() {
 const manualEscBtn = document.getElementById('manualEscalateBtn');
 if (manualEscBtn) {
   manualEscBtn.addEventListener('click', () => {
-    window.__openEscalateModal(state.selectedSessionId);
+    openEscalateModal(state.selectedSessionId);
   });
 }
 
@@ -647,7 +802,7 @@ escModal.confirmBtn?.addEventListener('click', async () => {
   escModal.status.textContent = 'Memproses eskalasi & mengirim notifikasi...';
 
   try {
-    const res = await fetch(`/api/sessions/${encodeURIComponent(escModal.sessionId)}/escalate`, {
+    const res = await apiFetch(`/api/sessions/${encodeURIComponent(escModal.sessionId)}/escalate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -656,13 +811,13 @@ escModal.confirmBtn?.addEventListener('click', async () => {
         notifyCustomer: escModal.notifyCustomer.checked
       })
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       escModal.status.textContent = `❌ Gagal eskalasi: ${data.error || 'Unknown error'}`;
       return;
     }
 
-    escModal.status.textContent = `✅ Berhasil dieskalasi! Bot di-pause & dicatat oleh Nalan.`;
+    escModal.status.textContent = '✅ Berhasil dieskalasi! Bot di-pause & dicatat oleh Nalan.';
     await Promise.all([loadState(), loadSessions()]);
     if (state.chatMode === 'whatsapp' && state.selectedSessionId === escModal.sessionId) {
       state.lastRenderedWaSig = '';
@@ -679,6 +834,7 @@ escModal.confirmBtn?.addEventListener('click', async () => {
 // Send chat message (Agent AI or Live WhatsApp Admin Reply)
 els.chatForm.addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (!state.authenticated) return;
   const text = els.chatInput.value.trim();
   if (!text) return;
 
@@ -691,12 +847,12 @@ els.chatForm.addEventListener('submit', async (e) => {
         alert('Belum ada sesi WhatsApp yang dipilih.');
         return;
       }
-      const res = await fetch(`/api/sessions/${encodeURIComponent(state.selectedSessionId)}/reply`, {
+      const res = await apiFetch(`/api/sessions/${encodeURIComponent(state.selectedSessionId)}/reply`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: text })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) alert(`Gagal kirim WA: ${data.error || 'Unknown error'}`);
       await loadSessionMessages(state.selectedSessionId, true);
     } else {
@@ -706,15 +862,15 @@ els.chatForm.addEventListener('submit', async (e) => {
       state.agentHistories[ag.id] = hist;
       renderAgentChat();
 
-      const res = await fetch('/api/agent-chat', {
+      const res = await apiFetch('/api/agent-chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ agentId: ag.id, message: text, history: hist.slice(0, -1) })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       hist.push({
         role: 'assistant',
-        content: res.ok ? data.reply : `[Error: ${data.error || 'Gagal menghubungi Claude'}]`
+        content: res.ok ? data.reply : `[Error: ${data.error || 'Gagal menghubungi layanan AI'}]`
       });
       renderAgentChat();
     }
@@ -724,7 +880,6 @@ els.chatForm.addEventListener('submit', async (e) => {
   }
 });
 
-// Enter to send, Shift+Enter for newline
 els.chatInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
@@ -734,8 +889,9 @@ els.chatInput.addEventListener('keydown', (e) => {
 
 // Knowledge Base editor
 async function loadKnowledgeBase() {
+  if (!state.authenticated) return;
   try {
-    const res = await fetch('/api/knowledge-base');
+    const res = await apiFetch('/api/knowledge-base');
     if (!res.ok) return;
     const data = await res.json();
     els.kbEditor.value = data.content || '';
@@ -746,7 +902,7 @@ async function loadKnowledgeBase() {
 
 document.getElementById('saveKbBtn').addEventListener('click', async () => {
   els.kbSaveStatus.textContent = 'Menyimpan...';
-  const res = await fetch('/api/knowledge-base', {
+  const res = await apiFetch('/api/knowledge-base', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ content: els.kbEditor.value })
@@ -755,7 +911,8 @@ document.getElementById('saveKbBtn').addEventListener('click', async () => {
     els.kbSaveStatus.textContent = '✅ Tersimpan! Langsung aktif di WhatsApp & Office.';
     setTimeout(() => (els.kbSaveStatus.textContent = ''), 4000);
   } else {
-    els.kbSaveStatus.textContent = '❌ Gagal menyimpan SOP.';
+    const data = await res.json().catch(() => ({}));
+    els.kbSaveStatus.textContent = `❌ ${data.error || 'Gagal menyimpan SOP.'}`;
   }
 });
 
@@ -797,13 +954,13 @@ document.querySelectorAll('.period-switch button[data-period]').forEach((btn) =>
 });
 
 async function loadReport() {
-  if (!reportEls.container) return;
+  if (!reportEls.container || !state.authenticated) return;
   const period = state.reportPeriod || 'daily';
   const date = (reportEls.dateInput && reportEls.dateInput.value) || getTodayJakartaStr();
   reportEls.container.innerHTML = '<div class="empty-state">Menyusun laporan...</div>';
 
   try {
-    const res = await fetch(`/api/reports?period=${encodeURIComponent(period)}&date=${encodeURIComponent(date)}`);
+    const res = await apiFetch(`/api/reports?period=${encodeURIComponent(period)}&date=${encodeURIComponent(date)}`);
     if (!res.ok) throw new Error('Gagal memuat laporan');
     const r = await res.json();
     renderReport(r);
@@ -830,7 +987,7 @@ function renderReport(r) {
           <div class="bar-row-track">
             <div class="bar-row-fill" style="width:${Math.round(((t.total || 0) / maxTrend) * 100)}%"></div>
           </div>
-          <div class="bar-row-val">${t.total} msg</div>
+          <div class="bar-row-val">${Number(t.total || 0)} msg</div>
         </div>
       `).join('')
     : '<div style="font-size:12px; color:#9aa9cf;">Belum ada trafik pada periode ini.</div>';
@@ -873,11 +1030,11 @@ function renderReport(r) {
     </div>
 
     <div class="stats-grid" style="margin-bottom:0;">
-      <div class="stat-card"><div>Sesi Unik</div><div class="stat-num">${s.uniqueSessions}</div></div>
-      <div class="stat-card"><div>Balasan AI (MIA)</div><div class="stat-num">${s.aiReplies}</div></div>
-      <div class="stat-card"><div>Sentimen Baik</div><div class="stat-num" style="color:#2ee55c;">${s.goodSentimentPct}%</div></div>
-      <div class="stat-card"><div>Vision (Rei)</div><div class="stat-num">${s.visionImages}</div></div>
-      <div class="stat-card"><div>Eskalasi (Nalan)</div><div class="stat-num" style="color:${s.openEscalations > 0 ? '#ff4f6d' : '#2ee55c'};">${s.totalEscalations}</div></div>
+      <div class="stat-card"><div>Sesi Unik</div><div class="stat-num">${Number(s.uniqueSessions || 0)}</div></div>
+      <div class="stat-card"><div>Balasan AI (MIA)</div><div class="stat-num">${Number(s.aiReplies || 0)}</div></div>
+      <div class="stat-card"><div>Sentimen Baik</div><div class="stat-num" style="color:#2ee55c;">${Number(s.goodSentimentPct || 0)}%</div></div>
+      <div class="stat-card"><div>Vision (Rei)</div><div class="stat-num">${Number(s.visionImages || 0)}</div></div>
+      <div class="stat-card"><div>Eskalasi (Nalan)</div><div class="stat-num" style="color:${s.openEscalations > 0 ? '#ff4f6d' : '#2ee55c'};">${Number(s.totalEscalations || 0)}</div></div>
     </div>
 
     <div class="report-grid-2">
@@ -886,22 +1043,22 @@ function renderReport(r) {
         <div class="bar-row">
           <div class="bar-row-label">🐛 Bugs</div>
           <div class="bar-row-track"><div class="bar-row-fill bug" style="width:${pct(c.bug, totalCat)}%"></div></div>
-          <div class="bar-row-val">${c.bug} (${pct(c.bug, totalCat)}%)</div>
+          <div class="bar-row-val">${Number(c.bug || 0)} (${pct(c.bug, totalCat)}%)</div>
         </div>
         <div class="bar-row">
           <div class="bar-row-label">📊 Data</div>
           <div class="bar-row-track"><div class="bar-row-fill nanya_data" style="width:${pct(c.nanya_data, totalCat)}%"></div></div>
-          <div class="bar-row-val">${c.nanya_data} (${pct(c.nanya_data, totalCat)}%)</div>
+          <div class="bar-row-val">${Number(c.nanya_data || 0)} (${pct(c.nanya_data, totalCat)}%)</div>
         </div>
         <div class="bar-row">
           <div class="bar-row-label">🙋 Human Error</div>
           <div class="bar-row-track"><div class="bar-row-fill human_error" style="width:${pct(c.human_error, totalCat)}%"></div></div>
-          <div class="bar-row-val">${c.human_error} (${pct(c.human_error, totalCat)}%)</div>
+          <div class="bar-row-val">${Number(c.human_error || 0)} (${pct(c.human_error, totalCat)}%)</div>
         </div>
         <div class="bar-row">
           <div class="bar-row-label">💬 Umum</div>
           <div class="bar-row-track"><div class="bar-row-fill" style="width:${pct(c.umum, totalCat)}%"></div></div>
-          <div class="bar-row-val">${c.umum} (${pct(c.umum, totalCat)}%)</div>
+          <div class="bar-row-val">${Number(c.umum || 0)} (${pct(c.umum, totalCat)}%)</div>
         </div>
       </div>
 
@@ -910,22 +1067,22 @@ function renderReport(r) {
         <div class="bar-row">
           <div class="bar-row-label">Positive</div>
           <div class="bar-row-track"><div class="bar-row-fill positive" style="width:${pct(sent.positive, totalSent)}%"></div></div>
-          <div class="bar-row-val">${sent.positive} (${pct(sent.positive, totalSent)}%)</div>
+          <div class="bar-row-val">${Number(sent.positive || 0)} (${pct(sent.positive, totalSent)}%)</div>
         </div>
         <div class="bar-row">
           <div class="bar-row-label">Neutral</div>
           <div class="bar-row-track"><div class="bar-row-fill nanya_data" style="width:${pct(sent.neutral, totalSent)}%"></div></div>
-          <div class="bar-row-val">${sent.neutral} (${pct(sent.neutral, totalSent)}%)</div>
+          <div class="bar-row-val">${Number(sent.neutral || 0)} (${pct(sent.neutral, totalSent)}%)</div>
         </div>
         <div class="bar-row">
           <div class="bar-row-label">Negative</div>
           <div class="bar-row-track"><div class="bar-row-fill human_error" style="width:${pct(sent.negative, totalSent)}%"></div></div>
-          <div class="bar-row-val">${sent.negative} (${pct(sent.negative, totalSent)}%)</div>
+          <div class="bar-row-val">${Number(sent.negative || 0)} (${pct(sent.negative, totalSent)}%)</div>
         </div>
         <div class="bar-row">
           <div class="bar-row-label">Angry</div>
           <div class="bar-row-track"><div class="bar-row-fill bug" style="width:${pct(sent.angry, totalSent)}%"></div></div>
-          <div class="bar-row-val">${sent.angry} (${pct(sent.angry, totalSent)}%)</div>
+          <div class="bar-row-val">${Number(sent.angry || 0)} (${pct(sent.angry, totalSent)}%)</div>
         </div>
       </div>
     </div>
@@ -961,14 +1118,14 @@ if (reportEls.sendWaBtn) {
     reportEls.statusMsg.textContent = 'Mengirim ringkasan report ke WA Admin...';
     reportEls.sendWaBtn.disabled = true;
     try {
-      const res = await fetch('/api/reports/send-wa', {
+      const res = await apiFetch('/api/reports/send-wa', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ period, date })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        reportEls.statusMsg.textContent = `✅ Report ${period.toUpperCase()} berhasil dikirim ke WA Admin (${data.target})!`;
+        reportEls.statusMsg.textContent = `✅ Report ${period.toUpperCase()} berhasil dikirim ke WA Admin!`;
       } else {
         reportEls.statusMsg.textContent = `❌ Gagal kirim WA: ${data.error || 'Unknown error'}`;
       }
@@ -979,23 +1136,12 @@ if (reportEls.sendWaBtn) {
   });
 }
 
-// Initialize 2D Pixel Office & live polling
+// Initialize 2D Pixel Office & verify auth before polling
 window.addEventListener('DOMContentLoaded', () => {
   const canvas = document.getElementById('officeCanvas');
   state.office = new window.PixelOffice(canvas, (agentId) => {
     selectAgent(agentId);
   });
 
-  loadState();
-  loadSessions();
-
-  // Auto-sync live PostgreSQL & WhatsApp messages every 3 seconds
-  setInterval(() => {
-    loadState();
-    if (state.chatMode === 'whatsapp' && state.selectedSessionId) {
-      loadSessionMessages(state.selectedSessionId);
-    } else if (state.activeTab === 'chats' || state.activeTab === 'escalations') {
-      loadSessions();
-    }
-  }, 3000);
+  checkAuth();
 });

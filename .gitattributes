@@ -1,0 +1,2 @@
+# Pastikan skrip shell Linux selalu memakai LF agar berjalan normal di Docker & Ubuntu VPS
+*.sh text eol=lf

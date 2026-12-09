@@ -280,8 +280,8 @@
     <div class="doc-title">MIA HQ — Virtual AI Customer Support System</div>
     <div class="doc-subtitle">Kebutuhan Spesifikasi Server Cloud, Arsitektur Jaringan, Keamanan, Skema Database, Prosedur Migrasi, Backup, &amp; Estimasi Operasional</div>
     <div class="meta-strip">
-      <div class="meta-item"><span>Versi Dokumen</span><strong>v1.0 — Production Ready</strong></div>
-      <div class="meta-item"><span>Stack Inti</span><strong>Docker • n8n • Claude • PG16</strong></div>
+      <div class="meta-item"><span>Versi Dokumen</span><strong>v2.0 — Security Hardened</strong></div>
+      <div class="meta-item"><span>Stack Inti</span><strong>Docker • n8n • Claude • PG16.4</strong></div>
       <div class="meta-item"><span>Target Uptime</span><strong>24/7 Nonstop (Auto-Restart)</strong></div>
       <div class="meta-item"><span>Tanggal Dokumen</span><strong>Desember 2026</strong></div>
     </div>
@@ -296,19 +296,19 @@
     <div class="box">
       <h4>4 Layanan Aplikasi yang Berjalan di Cloud</h4>
       <ul>
-        <li><strong>PostgreSQL 16 (<code>ai-cs-postgres</code>)</strong>: Menyimpan DB <code>n8n</code> dan DB <code>cs_support</code> (riwayat chat, sesi, eskalasi).</li>
-        <li><strong>n8n Engine (<code>ai-cs-n8n</code>)</strong>: Orkestrasi workflow 23 node (Webhook Fonnte, Windowing 10 pesan, Vision Base64, Claude API, Eskalasi).</li>
-        <li><strong>MIA HQ Virtual Office (<code>ai-cs-office</code>)</strong>: Dashboard web Node.js 22 (Peta 2D, Live WA, Eskalasi Manual, Editor SOP, KPI, &amp; Export CSV/PDF/WA).</li>
-        <li><strong>Reverse Proxy + SSL (Caddy / Nginx)</strong>: Terminasi HTTPS Let's Encrypt otomatis &amp; proteksi login dashboard.</li>
+        <li><strong>PostgreSQL 16.4 (<code>ai-cs-postgres</code>)</strong>: Menyimpan DB <code>n8n</code> dan DB <code>cs_support</code> dengan pemisahan role <em>least-privilege</em> (<code>n8n_admin</code> vs <code>cs_office_user</code>).</li>
+        <li><strong>n8n Engine (<code>ai-cs-n8n</code>)</strong>: Workflow 22 node ter-hardening (Secret Webhook Path, Rate Limit 20/jam, SSRF Allowlist <code>*.fonnte.com</code>, n8n Credentials tanpa <code>$env</code>).</li>
+        <li><strong>MIA HQ Virtual Office (<code>ai-cs-office</code>)</strong>: Node.js 22.12 non-root (<code>USER node</code>) dengan Login scrypt + HttpOnly cookie, CSRF token, Rate Limit, CSP ketat, KPI, &amp; Reports.</li>
+        <li><strong>Reverse Proxy + SSL (Caddy 2 / Nginx)</strong>: Auto-HTTPS Let's Encrypt, ekspos <strong>hanya</strong> path webhook rahasia, &amp; blokir editor n8n dari publik.</li>
       </ul>
     </div>
     <div class="box">
-      <h4>Perbedaan Utama Mode Lokal vs Cloud Produksi</h4>
+      <h4>Hardening Keamanan Produksi (K1–R3)</h4>
       <ul>
-        <li><strong>Tanpa ngrok / Quick Tunnel</strong>: Menggunakan IP Publik statis VPS + Domain HTTPS permanen (lebih stabil, tanpa batas bandwidth/warning page).</li>
-        <li><strong>Isolasi Port Internal</strong>: Port <code>5678</code>, <code>3000</code>, dan <code>5432</code> ditutup dari internet publik (hanya <code>80</code> &amp; <code>443</code> yang terbuka).</li>
-        <li><strong>Proteksi Akses Admin</strong>: Virtual Office dilindungi Basic Auth / IP Allowlist di Reverse Proxy.</li>
-        <li><strong>Pinned Image Version</strong>: Versi Docker <code>n8n</code> dikunci agar bebas konflik migrasi database saat restart.</li>
+        <li><strong>Tanpa ngrok / Quick Tunnel</strong>: Profil tunnel dihapus; memakai IP Publik statis VPS + Domain HTTPS permanen.</li>
+        <li><strong>Isolasi Port &amp; Editor n8n</strong>: Port <code>5678</code> &amp; <code>3000</code> bind <code>127.0.0.1</code>; editor n8n hanya diakses via SSH Tunnel / VPN.</li>
+        <li><strong>Autentikasi &amp; Kontrol Web</strong>: Seluruh perintah admin (Pause/Resume/Eskalasi/SOP) 100% di dashboard terautentikasi (tanpa command WA).</li>
+        <li><strong>Pinned Images &amp; Backup Enkripsi</strong>: Semua versi image dikunci + cron backup harian terenkripsi AES-256-CBC.</li>
       </ul>
     </div>
   </div>
@@ -325,34 +325,35 @@
       <!-- Left External Actors -->
       <rect x="14" y="54" width="160" height="66" rx="8" fill="#064e3b" stroke="#34d399" stroke-width="1.6"/>
       <text x="94" y="79" fill="#fff" font-size="11" font-weight="700" text-anchor="middle">WhatsApp / Fonnte</text>
-      <text x="94" y="96" fill="#a7f3d0" font-size="9" text-anchor="middle">Webhook POST HTTPS</text>
-      <text x="94" y="110" fill="#a7f3d0" font-size="8.5" text-anchor="middle">/webhook/fonnte-cs</text>
+      <text x="94" y="96" fill="#a7f3d0" font-size="9" text-anchor="middle">POST Secret Path Only</text>
+      <text x="94" y="110" fill="#a7f3d0" font-size="8" text-anchor="middle">/webhook/&lt;SECRET_32+&gt;</text>
 
       <rect x="14" y="158" width="160" height="66" rx="8" fill="#1e3a8a" stroke="#60a5fa" stroke-width="1.6"/>
       <text x="94" y="183" fill="#fff" font-size="11" font-weight="700" text-anchor="middle">Browser Admin / Tim</text>
       <text x="94" y="200" fill="#bfdbfe" font-size="9" text-anchor="middle">office.domainanda.com</text>
-      <text x="94" y="214" fill="#bfdbfe" font-size="8.5" text-anchor="middle">(Protected Basic Auth)</text>
+      <text x="94" y="214" fill="#bfdbfe" font-size="8.2" text-anchor="middle">(Login + Cookie + CSRF)</text>
 
       <!-- Reverse Proxy Caddy -->
       <rect x="235" y="54" width="132" height="170" rx="8" fill="#312e81" stroke="#a78bfa" stroke-width="1.8"/>
-      <text x="301" y="88" fill="#fff" font-size="11.5" font-weight="700" text-anchor="middle">Reverse Proxy</text>
-      <text x="301" y="105" fill="#c4b5fd" font-size="9.5" text-anchor="middle">Caddy 2 / Nginx</text>
-      <text x="301" y="128" fill="#34d399" font-size="9" font-weight="700" text-anchor="middle">Port 80 &amp; 443</text>
-      <text x="301" y="144" fill="#cbd5e1" font-size="8.5" text-anchor="middle">Auto SSL Let's Encrypt</text>
-      <text x="301" y="170" fill="#fde68a" font-size="8.5" text-anchor="middle">webhook.* → :5678</text>
-      <text x="301" y="186" fill="#fde68a" font-size="8.5" text-anchor="middle">office.* → :3000</text>
-      <text x="301" y="208" fill="#94a3b8" font-size="8" text-anchor="middle">(Bind 127.0.0.1 only)</text>
+      <text x="301" y="84" fill="#fff" font-size="11.5" font-weight="700" text-anchor="middle">Reverse Proxy</text>
+      <text x="301" y="101" fill="#c4b5fd" font-size="9.5" text-anchor="middle">Caddy 2 / Nginx</text>
+      <text x="301" y="122" fill="#34d399" font-size="9" font-weight="700" text-anchor="middle">Port 80 &amp; 443</text>
+      <text x="301" y="138" fill="#cbd5e1" font-size="8.2" text-anchor="middle">Auto SSL Let's Encrypt</text>
+      <text x="301" y="160" fill="#fde68a" font-size="8" text-anchor="middle">POST /webhook/* → :5678</text>
+      <text x="301" y="175" fill="#fca5a5" font-size="8" text-anchor="middle">Editor n8n (/*) → 403</text>
+      <text x="301" y="191" fill="#fde68a" font-size="8" text-anchor="middle">office.* → :3000</text>
+      <text x="301" y="210" fill="#94a3b8" font-size="7.8" text-anchor="middle">(Bind 127.0.0.1 only)</text>
 
       <!-- Docker Containers -->
       <rect x="405" y="54" width="142" height="72" rx="8" fill="#1e293b" stroke="#34d399" stroke-width="1.6"/>
-      <text x="476" y="77" fill="#fff" font-size="11" font-weight="700" text-anchor="middle">ai-cs-n8n</text>
-      <text x="476" y="93" fill="#94a3b8" font-size="8.5" text-anchor="middle">127.0.0.1:5678</text>
-      <text x="476" y="109" fill="#6ee7b7" font-size="8.5" text-anchor="middle">Workflow 23 Node + SOP</text>
+      <text x="476" y="76" fill="#fff" font-size="11" font-weight="700" text-anchor="middle">ai-cs-n8n (2.48.5)</text>
+      <text x="476" y="92" fill="#94a3b8" font-size="8.5" text-anchor="middle">127.0.0.1:5678 (VPN)</text>
+      <text x="476" y="108" fill="#6ee7b7" font-size="8.2" text-anchor="middle">SSRF Guard + Rate Limit</text>
 
       <rect x="405" y="152" width="142" height="72" rx="8" fill="#1e293b" stroke="#60a5fa" stroke-width="1.6"/>
-      <text x="476" y="175" fill="#fff" font-size="11" font-weight="700" text-anchor="middle">ai-cs-office</text>
-      <text x="476" y="191" fill="#94a3b8" font-size="8.5" text-anchor="middle">127.0.0.1:3000</text>
-      <text x="476" y="207" fill="#93c5fd" font-size="8.5" text-anchor="middle">2D HQ + KPI + Reports</text>
+      <text x="476" y="174" fill="#fff" font-size="11" font-weight="700" text-anchor="middle">ai-cs-office (node)</text>
+      <text x="476" y="190" fill="#94a3b8" font-size="8.5" text-anchor="middle">127.0.0.1:3000 (non-root)</text>
+      <text x="476" y="206" fill="#93c5fd" font-size="8.2" text-anchor="middle">Role: cs_office_user</text>
 
       <!-- Postgres Internal -->
       <rect x="572" y="94" width="118" height="92" rx="8" fill="#1e293b" stroke="#fbbf24" stroke-width="1.6"/>
@@ -551,9 +552,9 @@
         <td>Memblokir port tidak perlu &amp; mencegah brute-force SSH</td>
       </tr>
       <tr>
-        <td><strong>Docker Images (Pinned)</strong></td>
-        <td><code>postgres:16-alpine</code><br/><code>n8nio/n8n:2.48.5</code><br/><code>node:22-alpine</code></td>
-        <td><strong>Wajib pin versi <code>n8n</code></strong> (jangan <code>:latest</code>) agar skema DB tidak pernah konflik saat restart atau pindah server</td>
+        <td><strong>Docker Images (Pinned T3)</strong></td>
+        <td><code>postgres:16.4-alpine</code><br/><code>n8nio/n8n:2.48.5</code><br/><code>node:22.12-alpine</code></td>
+        <td><strong>Semua tag image dikunci eksak</strong> (termasuk <code>package-lock.json</code> &amp; <code>USER node</code> non-root) agar bebas konflik migrasi &amp; supply-chain drift</td>
       </tr>
     </tbody>
   </table>
@@ -640,33 +641,44 @@
         <td><code>webhook.domainanda.com</code></td>
         <td><code>A</code></td>
         <td><code>&lt;IP_PUBLIK_VPS&gt;</code></td>
-        <td>Forward ke <code>127.0.0.1:5678</code>. Endpoint <code>/webhook/fonnte-cs</code> <strong>tanpa Basic Auth</strong> agar Fonnte bisa POST.</td>
+        <td>Forward <strong>HANYA</strong> <code>POST /webhook/&lt;SECRET_PATH_32+&gt;</code> ke <code>127.0.0.1:5678</code>. Editor n8n (<code>/*</code>) diblokir <code>403</code> dari internet publik (akses via SSH Tunnel/VPN).</td>
       </tr>
       <tr>
         <td><code>office.domainanda.com</code></td>
         <td><code>A</code></td>
         <td><code>&lt;IP_PUBLIK_VPS&gt;</code></td>
-        <td>Forward ke <code>127.0.0.1:3000</code>. <strong>Wajib Basic Auth</strong> / IP Allowlist untuk melindungi fitur kirim WA manual &amp; edit SOP.</td>
+        <td>Forward ke <code>127.0.0.1:3000</code>. Dilindungi Login bawaan (scrypt + HttpOnly/SameSite=Strict/Secure cookie + CSRF + Rate Limit) &amp; opsional IP Allowlist.</td>
       </tr>
     </tbody>
   </table>
 
-  <h3>5.3 Contoh Konfigurasi <code>/etc/caddy/Caddyfile</code> (Auto-HTTPS)</h3>
+  <h3>5.3 Contoh Konfigurasi <code>/etc/caddy/Caddyfile</code> (Auto-HTTPS &amp; Isolasi Editor n8n — T2)</h3>
   <pre><code>webhook.domainanda.com {
-    reverse_proxy 127.0.0.1:5678
+    @fonnte_webhook {
+        method POST
+        path /webhook/GANTI_DENGAN_WEBHOOK_SECRET_PATH_32CHAR
+    }
+    handle @fonnte_webhook {
+        reverse_proxy 127.0.0.1:5678
+    }
+    # Blokir akses publik ke Editor n8n (kelola lewat SSH Tunnel: ssh -L 5678:127.0.0.1:5678 user@vps)
+    handle {
+        respond "Forbidden" 403
+    }
 }
 
 office.domainanda.com {
-    basic_auth {
-        # Generate hash password: caddy hash-password --plaintext 'PasswordKuatAnda'
-        admin $2a$14$GANTI_DENGAN_HASH_PASSWORD_CADDY
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
     }
     reverse_proxy 127.0.0.1:3000
 }</code></pre>
 
   <!-- BAB 6 -->
-  <h2><span class="sec-num">BAB 6</span> Spesifikasi Database PostgreSQL &amp; Retensi Data</h2>
-  <p>Sistem menggunakan 1 instance <code>postgres:16-alpine</code> dengan <strong>2 database terpisah</strong> agar data operasional CS tidak bercampur dengan metadata internal n8n:</p>
+  <h2><span class="sec-num">BAB 6</span> Spesifikasi Database PostgreSQL, Role Least-Privilege, &amp; Retensi Data</h2>
+  <p>Sistem menggunakan 1 instance <code>postgres:16.4-alpine</code> dengan <strong>2 database terpisah</strong> dan <strong>2 role DB terpisah</strong> (T5: <code>n8n_admin</code> untuk n8n dan <code>cs_office_user</code> khusus Virtual Office yang haknya ke DB <code>n8n</code> telah dicabut):</p>
   <table>
     <thead>
       <tr>
@@ -694,12 +706,12 @@ office.domainanda.com {
       <tr>
         <td><code>n8n</code></td>
         <td>Tabel internal n8n</td>
-        <td>Akun owner n8n, credential terenkripsi, workflow aktif, &amp; Execution History (auto-prune 7 hari via <code>N8N_EXECUTIONS_DATA_MAX_AGE=168</code>).</td>
+        <td>Akun owner n8n &amp; credential terenkripsi (<code>N8N_EXECUTIONS_DATA_SAVE_ON_SUCCESS=none</code>, error auto-prune 24 jam via <code>N8N_EXECUTIONS_DATA_MAX_AGE=24</code> — S2).</td>
       </tr>
     </tbody>
   </table>
   <div class="callout">
-    <strong>Estimasi Pertumbuhan Storage (12 Bulan):</strong> Dengan rata-rata 1.000 pesan/hari (~365.000 baris/tahun), ukuran database <code>cs_support</code> hanya sekitar <strong>300–600 MB/tahun</strong> (karena gambar tidak disimpan permanen di DB, hanya URL &amp; teks). Disk 40 GB sangat mencukupi untuk &gt;5 tahun operasi termasuk log dan backup harian.
+    <strong>Retensi Data &amp; Privasi (S2 — UU PDP):</strong> Eksekusi sukses n8n tidak menyimpan salinan pesan pelanggan. Selain itu, backend Virtual Office menjalankan pembersihan otomatis <code>chat_history</code> &amp; <code>escalation_logs</code> yang sudah selesai setelah <code>CHAT_RETENTION_DAYS</code> (default <strong>90 hari</strong>).
   </div>
 
   <!-- BAB 7 -->
@@ -716,7 +728,12 @@ office.domainanda.com {
       <tr>
         <td><code>POSTGRES_USER</code> / <code>POSTGRES_PASSWORD</code></td>
         <td><span class="badge secret">Rahasia</span></td>
-        <td>Kredensial PostgreSQL (minimal 24–32 karakter acak untuk password)</td>
+        <td>Kredensial DB utama n8n (fail-fast tanpa default lemah — T6)</td>
+      </tr>
+      <tr>
+        <td><code>OFFICE_DB_USER</code> / <code>OFFICE_DB_PASSWORD</code></td>
+        <td><span class="badge secret">Rahasia</span></td>
+        <td>Role terpisah <code>cs_office_user</code> khusus DB <code>cs_support</code> (T5)</td>
       </tr>
       <tr>
         <td><code>N8N_ENCRYPTION_KEY</code></td>
@@ -724,55 +741,40 @@ office.domainanda.com {
         <td>Kunci enkripsi credential n8n (32+ karakter acak). <strong>Wajib di-backup!</strong></td>
       </tr>
       <tr>
-        <td><code>WEBHOOK_URL</code></td>
-        <td>Config</td>
-        <td><code>https://webhook.domainanda.com/</code> (akhiri dengan <code>/</code>)</td>
-      </tr>
-      <tr>
-        <td><code>N8N_PROXY_HOPS</code></td>
-        <td>Config</td>
-        <td>Set <code>1</code> (karena berada di belakang 1 reverse proxy Caddy/Nginx)</td>
-      </tr>
-      <tr>
-        <td><code>FONNTE_TOKEN</code></td>
+        <td><code>WEBHOOK_SECRET_PATH</code></td>
         <td><span class="badge secret">Rahasia</span></td>
-        <td>Token perangkat Fonnte (Paket Super) untuk kirim balasan &amp; alert WA</td>
+        <td>Path webhook acak 32+ karakter untuk Fonnte &amp; Caddyfile (K2)</td>
       </tr>
       <tr>
-        <td><code>BOT_WHATSAPP</code> / <code>ADMIN_WHATSAPP</code></td>
+        <td><code>OFFICE_ADMIN_USER</code> / <code>OFFICE_ADMIN_PASSWORD_HASH</code></td>
+        <td><span class="badge secret">Kritis</span></td>
+        <td>Login wajib Virtual Office (generate hash scrypt via <code>node scripts/hash-password.js</code> — K1)</td>
+      </tr>
+      <tr>
+        <td><code>OFFICE_SESSION_SECRET</code> / <code>COOKIE_SECURE</code></td>
+        <td><span class="badge secret">Kritis</span></td>
+        <td>Kunci HMAC cookie 32+ karakter; set <code>COOKIE_SECURE=true</code> di produksi HTTPS</td>
+      </tr>
+      <tr>
+        <td><code>OFFICE_ALLOWED_ORIGINS</code></td>
         <td>Config</td>
-        <td>Format <code>628xxx</code> (untuk proteksi anti-infinite-loop &amp; penerima alert darurat)</td>
+        <td><code>https://office.domainanda.com</code> (validasi CSRF Origin — S1)</td>
       </tr>
       <tr>
-        <td><code>ANTHROPIC_API_KEY</code></td>
+        <td><code>FONNTE_TOKEN</code> / <code>ANTHROPIC_API_KEY</code></td>
         <td><span class="badge secret">Rahasia</span></td>
-        <td>API Key Anthropic Console untuk Claude API &amp; Vision</td>
+        <td>Untuk Virtual Office; di n8n disimpan di <strong>n8n Credentials</strong> (<code>N8N_BLOCK_ENV_ACCESS_IN_NODE=true</code> — T2)</td>
       </tr>
       <tr>
-        <td><code>CLAUDE_MODEL</code></td>
+        <td><code>CHAT_RETENTION_DAYS</code> / <code>RATE_LIMIT_MAX_PER_HOUR</code></td>
         <td>Config</td>
-        <td><code>claude-sonnet-4-6</code> (atau <code>claude-haiku-4-5-20251001</code> untuk mode hemat)</td>
-      </tr>
-      <tr>
-        <td><code>MEMORY_WINDOW_SIZE</code></td>
-        <td>Config</td>
-        <td><code>10</code> (jumlah pesan terakhir yang dikirim ke Claude agar hemat token)</td>
-      </tr>
-      <tr>
-        <td><code>ESCALATION_PAUSE_MINUTES</code></td>
-        <td>Config</td>
-        <td><code>60</code> (durasi pause bot otomatis saat terjadi eskalasi)</td>
-      </tr>
-      <tr>
-        <td><code>BRAND_NAME</code></td>
-        <td>Config</td>
-        <td><code>MIA</code> (nama brand untuk persona CS, Virtual Office, &amp; Reports)</td>
+        <td>Retensi chat otomatis (<code>90</code> hari — S2) &amp; rate limit WA (<code>20</code> pesan/jam — S4)</td>
       </tr>
     </tbody>
   </table>
 
   <div class="callout danger">
-    <strong>Checklist Hardening Wajib Sebelum Go-Live:</strong> (1) Nonaktifkan login SSH via password — gunakan SSH Key saja; (2) Jangan pernah commit file <code>.env</code> atau folder <code>backups/</code> ke repository Git publik; (3) Pastikan port Docker di <code>docker-compose.yml</code> memakai bind <code>127.0.0.1:5678:5678</code> dan <code>127.0.0.1:3000:3000</code>; (4) Aktifkan 2 GB Swap jika menggunakan VPS 2 GB RAM.
+    <strong>Checklist Hardening Wajib Sebelum Go-Live (K1–R3):</strong> (1) Nonaktifkan SSH password — gunakan SSH Key saja; (2) Jalankan <code>docker-compose.prod.yml</code> (bind <code>127.0.0.1</code>, pinned images, non-root <code>USER node</code>); (3) Pastikan <code>Caddyfile</code> memblokir editor n8n (<code>403</code>) dari publik; (4) Simpan API key di n8n Credentials; (5) Jangan pernah commit <code>.env</code> atau sertakan <code>.env</code> ke dalam arsip backup mentah.
   </div>
 
   <!-- BAB 8 -->
@@ -793,36 +795,39 @@ sudo ufw --force enable
 curl -fsSL https://get.docker.com | sudo sh
 sudo apt update &amp;&amp; sudo apt install -y caddy</code></pre>
 
-  <h3>8.2 Deploy Aplikasi, Restore Data CS, &amp; Aktifkan Workflow</h3>
-  <pre><code># 1. Upload proyek ke /opt/mia-hq (via git clone / scp), siapkan .env dengan WEBHOOK_URL cloud
-cd /opt/mia-hq
-docker compose up -d --build
+  <h3>8.2 Deploy Aplikasi (<code>docker-compose.prod.yml</code>), Credentials, &amp; Aktifkan Workflow</h3>
+  <pre><code># 1. Clone repo ke /opt/mia-hq, generate password hash scrypt, &amp; kunci permission .env
+cd /opt/mia-hq &amp;&amp; cp .env.example .env
+node scripts/hash-password.js "PasswordKuatAdminMin12Char!"
+chmod 600 .env
 
-# 2. Restore riwayat chat &amp; KPI terbaru dari PC lama (database cs_support)
-docker exec -i ai-cs-postgres psql -U n8n_admin -d cs_support &lt; ./backups/db-cs_support.sql
+# 2. Jalankan stack produksi (bind 127.0.0.1, pinned images, non-root USER node)
+docker compose -f docker-compose.prod.yml up -d --build
 
-# 3. Impor credential Postgres &amp; publish workflow bersih ke n8n
-# (Memakai skrip import agar selalu 100% cocok dengan versi image n8n di cloud)
-docker cp ./n8n/workflows/ai-cs-whatsapp-workflow.json ai-cs-n8n:/tmp/wf.json
-docker exec ai-cs-n8n n8n import:workflow --input=/tmp/wf.json
-docker exec ai-cs-n8n n8n publish:workflow --id=xQAX5qTzNBfZ44W5
-docker restart ai-cs-n8n</code></pre>
+# 3. Akses editor n8n secara aman melalui SSH Tunnel dari laptop admin:
+#    ssh -L 5678:127.0.0.1:5678 user@&lt;IP_PUBLIK_VPS&gt;
+#    Buat 3 n8n Credentials (PostgreSQL CS Memory, Anthropic API Key, Fonnte API Token),
+#    impor n8n/workflows/ai-cs-whatsapp-workflow.json, set path webhook rahasia &amp; CONFIG, lalu Active.</code></pre>
 
-  <h3>8.3 Cron Backup Harian Otomatis (Jam 02:00 WIB)</h3>
-  <pre><code># Tambahkan via: crontab -e
-0 2 * * * mkdir -p /opt/mia-backups &amp;&amp; docker exec ai-cs-postgres pg_dump -U n8n_admin cs_support | gzip &gt; /opt/mia-backups/cs_support-$(date +\%F).sql.gz &amp;&amp; cp /opt/mia-hq/knowledge-base/sop-knowledge-base.md /opt/mia-backups/sop-$(date +\%F).md &amp;&amp; find /opt/mia-backups -mtime +14 -delete</code></pre>
+  <h3>8.3 Cron Backup Harian Terenkripsi AES-256-CBC (Jam 02:00 WIB — S5)</h3>
+  <pre><code># Buat kunci passphrase backup sekali saja (chmod 600):
+sudo sh -c 'openssl rand -base64 32 &gt; /root/.mia-backup-pass &amp;&amp; chmod 600 /root/.mia-backup-pass'
+chmod +x /opt/mia-hq/scripts/backup-prod-db.sh
+
+# Tambahkan via crontab -e (otomatis enkripsi AES-256-CBC + retensi 14 hari, tanpa .env):
+0 2 * * * BACKUP_PASSPHRASE_FILE=/root/.mia-backup-pass /opt/mia-hq/scripts/backup-prod-db.sh &gt;&gt; /var/log/mia-backup.log 2&gt;&amp;1</code></pre>
 
   <!-- BAB 9 -->
   <h2><span class="sec-num">BAB 9</span> Healthcheck, Verifikasi Go-Live, &amp; Estimasi Biaya</h2>
 
   <div class="grid-2">
     <div class="box">
-      <h4>Endpoint Verifikasi (Wajib <code>200 OK</code>)</h4>
+      <h4>Checklist Verifikasi Keamanan &amp; Go-Live</h4>
       <ul>
-        <li><code>GET https://webhook.domainanda.com/healthz</code> → <code>{"status":"ok"}</code></li>
-        <li><code>POST https://webhook.domainanda.com/webhook/fonnte-cs</code> → <code>{"message":"Workflow was started"}</code></li>
-        <li><code>GET https://office.domainanda.com/api/health</code> → <code>{"status":"ok","brand":"MIA"}</code></li>
-        <li>Update <strong>Dashboard Fonnte</strong> (<code>md.fonnte.com</code> → Device → Edit) ke <code>https://webhook.domainanda.com/webhook/fonnte-cs</code>, lalu matikan container di PC lokal lama.</li>
+        <li><code>GET https://webhook.domainanda.com/</code> → <strong>wajib <code>403 Forbidden</code></strong> (editor n8n terisolasi).</li>
+        <li><code>GET https://office.domainanda.com/api/state</code> tanpa login → <strong>wajib <code>401 Unauthorized</code></strong>.</li>
+        <li><code>GET https://office.domainanda.com/api/health</code> → <code>{"status":"ok"}</code>.</li>
+        <li>Update <strong>Dashboard Fonnte</strong> ke <code>https://webhook.domainanda.com/webhook/&lt;WEBHOOK_SECRET_PATH&gt;</code> &amp; matikan perangkat lokal lama.</li>
       </ul>
     </div>
     <div class="box">
