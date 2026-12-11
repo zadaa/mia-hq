@@ -706,7 +706,7 @@ office.domainanda.com {
       <tr>
         <td><code>n8n</code></td>
         <td>Tabel internal n8n</td>
-        <td>Akun owner n8n &amp; credential terenkripsi (<code>N8N_EXECUTIONS_DATA_SAVE_ON_SUCCESS=none</code>, error auto-prune 24 jam via <code>N8N_EXECUTIONS_DATA_MAX_AGE=24</code> — S2).</td>
+        <td>Akun owner n8n &amp; credential terenkripsi (<code>EXECUTIONS_DATA_SAVE_ON_SUCCESS=none</code>, error auto-prune 24 jam via <code>EXECUTIONS_DATA_MAX_AGE=24</code> — S2/B.1).</td>
       </tr>
     </tbody>
   </table>
@@ -748,7 +748,7 @@ office.domainanda.com {
       <tr>
         <td><code>OFFICE_ADMIN_USER</code> / <code>OFFICE_ADMIN_PASSWORD_HASH</code></td>
         <td><span class="badge secret">Kritis</span></td>
-        <td>Login wajib Virtual Office (generate hash scrypt via <code>node scripts/hash-password.js</code> — K1)</td>
+        <td>Login wajib Virtual Office — generate hash via <code>scripts/hash-password.js</code> &amp; <strong>wajib apit kutip tunggal</strong> <code>'scrypt$...'</code> (K1/A.2)</td>
       </tr>
       <tr>
         <td><code>OFFICE_SESSION_SECRET</code> / <code>COOKIE_SECURE</code></td>
@@ -809,13 +809,13 @@ docker compose -f docker-compose.prod.yml up -d --build
 #    Buat 3 n8n Credentials (PostgreSQL CS Memory, Anthropic API Key, Fonnte API Token),
 #    impor n8n/workflows/ai-cs-whatsapp-workflow.json, set path webhook rahasia &amp; CONFIG, lalu Active.</code></pre>
 
-  <h3>8.3 Cron Backup Harian Terenkripsi AES-256-CBC (Jam 02:00 WIB — S5)</h3>
-  <pre><code># Buat kunci passphrase backup sekali saja (chmod 600):
-sudo sh -c 'openssl rand -base64 32 &gt; /root/.mia-backup-pass &amp;&amp; chmod 600 /root/.mia-backup-pass'
-chmod +x /opt/mia-hq/scripts/backup-prod-db.sh
+  <h3>8.3 Cron Backup Harian Terenkripsi AES-256-CBC (Jam 02:00 WIB — S5/B.3/B.4)</h3>
+  <pre><code># Buat kunci passphrase backup sekali saja (chmod 600, tanpa sudo):
+openssl rand -base64 32 &gt; "$HOME/.mia-backup-pass" &amp;&amp; chmod 600 "$HOME/.mia-backup-pass"
+chmod +x ~/mia-hq/scripts/backup-prod-db.sh
 
-# Tambahkan via crontab -e (otomatis enkripsi AES-256-CBC + retensi 14 hari, tanpa .env):
-0 2 * * * BACKUP_PASSPHRASE_FILE=/root/.mia-backup-pass /opt/mia-hq/scripts/backup-prod-db.sh &gt;&gt; /var/log/mia-backup.log 2&gt;&amp;1</code></pre>
+# Tambahkan via crontab -e (enkripsi -pass file:..., retensi 14 hari, opsional OFFSITE_RSYNC_TARGET/OFFSITE_RCLONE_REMOTE):
+0 2 * * * $HOME/mia-hq/scripts/backup-prod-db.sh &gt;&gt; $HOME/mia-backups/backup.log 2&gt;&amp;1</code></pre>
 
   <!-- BAB 9 -->
   <h2><span class="sec-num">BAB 9</span> Healthcheck, Verifikasi Go-Live, &amp; Estimasi Biaya</h2>

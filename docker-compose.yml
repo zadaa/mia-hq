@@ -52,12 +52,14 @@ services:
       GENERIC_TIMEZONE: ${GENERIC_TIMEZONE:-Asia/Jakarta}
       TZ: ${GENERIC_TIMEZONE:-Asia/Jakarta}
 
-      # T2: Blokir akses $env di dalam node n8n; simpan API Key/Token di n8n Credentials
+      # T2 & A.3: Blokir akses $env di node n8n; izinkan modul builtin fs & url
       N8N_BLOCK_ENV_ACCESS_IN_NODE: "true"
-      NODE_FUNCTION_ALLOW_BUILTIN: "fs"
-      N8N_EXECUTIONS_DATA_PRUNE: "true"
-      N8N_EXECUTIONS_DATA_MAX_AGE: "24"
-      N8N_EXECUTIONS_DATA_SAVE_ON_SUCCESS: "none"
+      NODE_FUNCTION_ALLOW_BUILTIN: "fs,url"
+
+      # S2 & B.1: Retensi eksekusi pendek (24 jam) & tidak menyimpan payload sukses
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: "24"
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: "none"
     volumes:
       - n8n_data:/home/node/.n8n
       - ./knowledge-base:/data/knowledge-base:ro

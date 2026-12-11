@@ -109,9 +109,9 @@ Saat berjalan di Cloud VPS yang memiliki **IP Publik statis + Domain**, layanan 
    - Role PostgreSQL terpisah: `virtual-office` memakai `cs_office_user` yang hanya berhak atas DB `cs_support` (hak ke DB `n8n` dicabut).
    - Container `virtual-office` berjalan sebagai non-root `USER node`, mengunci dependensi dengan `package-lock.json`, dan tidak memuat Google Fonts eksternal.
 4. **Retensi Data & Backup Terenkripsi (S2, S5)**:
-   - `N8N_EXECUTIONS_DATA_SAVE_ON_SUCCESS=none` & `N8N_EXECUTIONS_DATA_MAX_AGE=24` (tidak menumpuk riwayat chat pelanggan di DB `n8n`).
+   - `EXECUTIONS_DATA_PRUNE=true`, `EXECUTIONS_DATA_MAX_AGE=24`, & `EXECUTIONS_DATA_SAVE_ON_SUCCESS=none` (tidak menumpuk riwayat chat pelanggan di DB `n8n`).
    - Pembersihan otomatis `chat_history` & `escalation_logs` yang telah selesai setelah `CHAT_RETENTION_DAYS` (default `90` hari).
-   - Backup harian memakai `scripts/backup-prod-db.sh` dengan enkripsi **AES-256-CBC (PBKDF2)** dan tidak pernah menyertakan `.env` dalam arsip mentah.
+   - Backup harian memakai `scripts/backup-prod-db.sh` dengan enkripsi **AES-256-CBC (PBKDF2)** memakai `-pass file:$HOME/.mia-backup-pass` (tanpa `pass:` di argumen proses), mendukung salinan offsite (`OFFSITE_RSYNC_TARGET` / `OFFSITE_RCLONE_REMOTE`), dan tidak pernah menyertakan `.env`.
 
 ---
 
@@ -153,29 +153,31 @@ office.domainanda.com {
 
 1. **Siapkan Cloud VPS** (Ubuntu 24.04 LTS, 2 vCPU / 4 GB RAM, 40 GB NVMe) → pasang Docker Engine, Compose v2, Caddy 2, UFW (`22`, `80`, `443`), Fail2ban, & Swap 2 GB.
 2. **Arahkan DNS** `webhook.domainanda.com` dan `office.domainanda.com` ke IP Publik server.
-3. **Clone repo & siapkan `.env` baru** (jangan salin kredensial lemah lama):
+3. **Clone repo & siapkan `.env` baru** (jangan salin kredensial lemah lama; **wajib apit `OFFICE_ADMIN_PASSWORD_HASH` dengan kutip tunggal `'...'`**):
    ```bash
-   git clone https://github.com/madoo-tech/mia-hq.git /opt/mia-hq
-   cd /opt/mia-hq
+   git clone https://github.com/madoo-tech/mia-hq.git ~/mia-hq
+   cd ~/mia-hq
    cp .env.example .env
-   node scripts/hash-password.js "PasswordKuatAdminMin12Char!"
+   docker run --rm -v "$(pwd)/scripts:/scripts" node:22.12-alpine node /scripts/hash-password.js "PasswordKuatAdminMin12Char!"
    # Isi semua secret acak (POSTGRES_PASSWORD, OFFICE_DB_PASSWORD, N8N_ENCRYPTION_KEY,
-   # WEBHOOK_SECRET_PATH, OFFICE_ADMIN_PASSWORD_HASH, OFFICE_SESSION_SECRET,
-   # OFFICE_ALLOWED_ORIGINS=https://office.domainanda.com, COOKIE_SECURE=true)
+   # WEBHOOK_SECRET_PATH, OFFICE_ADMIN_PASSWORD_HASH='scrypt$...', OFFICE_SESSION_SECRET,
+   # OFFICE_ALLOWED_ORIGINS=https://<domain-anda>, COOKIE_SECURE=true)
    chmod 600 .env
    ```
+   *(Jika menjalankan container non-root `USER node` dan ingin dashboard bisa mengedit SOP, beri izin ACL pada folder `knowledge-base` sesuai UID container, misalnya `setfacl -R -m u:166535:rwX -m d:u:166535:rwX knowledge-base`.)*
 4. **Jalankan stack produksi**:
    ```bash
    docker compose -f docker-compose.prod.yml up -d --build
    ```
+   *(Jika memindahkan riwayat chat lama dari laptop, gunakan HANYA dump `--data-only` `cs_support` via `./scripts/restore-on-new-device.sh ~/mia-hq/cs-data.sql`, lalu hapus file dump tersebut.)*
 5. **Konfigurasi n8n via SSH Tunnel** (`ssh -L 5678:127.0.0.1:5678 user@<IP_VPS>` lalu buka `http://localhost:5678`):
    - Buat 3 n8n Credentials: `PostgreSQL CS Memory`, `Anthropic API Key` (`x-api-key`), `Fonnte API Token` (`Authorization`).
-   - Impor `n8n/workflows/ai-cs-whatsapp-workflow.json`, set `Webhook Fonnte` path = `<WEBHOOK_SECRET_PATH>`, isi `CONFIG.botPhone` & `CONFIG.adminPhone`, lalu aktifkan workflow.
-6. **Pasang `Caddyfile`** di atas (`sudo systemctl reload caddy`) dan arahkan **Dashboard Fonnte** ke `https://webhook.domainanda.com/webhook/<WEBHOOK_SECRET_PATH>`.
-7. **Aktifkan Cron Backup Terenkripsi** (jam 02:00 WIB setiap hari):
+   - Impor `n8n/workflows/ai-cs-whatsapp-workflow.json`, set `Webhook Fonnte` path = `<WEBHOOK_SECRET_PATH>`, isi `CONFIG.botPhone` (wajib diisi — fail-closed) & `CONFIG.adminPhone`, lalu aktifkan workflow.
+6. **Pasang reverse proxy** (atau gunakan reverse proxy yang sudah disiapkan server) dan arahkan **Dashboard Fonnte** ke `https://<domain-anda>/webhook/<WEBHOOK_SECRET_PATH>`.
+7. **Aktifkan Cron Backup Terenkripsi** (jam 02:00 WIB setiap hari, tanpa `sudo`):
    ```bash
-   sudo sh -c 'openssl rand -base64 32 > /root/.mia-backup-pass && chmod 600 /root/.mia-backup-pass'
-   chmod +x /opt/mia-hq/scripts/backup-prod-db.sh
-   # Tambahkan ke crontab -e:
-   # 0 2 * * * BACKUP_PASSPHRASE_FILE=/root/.mia-backup-pass /opt/mia-hq/scripts/backup-prod-db.sh >> /var/log/mia-backup.log 2>&1
+   openssl rand -base64 32 > "$HOME/.mia-backup-pass" && chmod 600 "$HOME/.mia-backup-pass"
+   chmod +x ~/mia-hq/scripts/backup-prod-db.sh
+   # Tambahkan ke crontab -e (opsional tambahkan OFFSITE_RSYNC_TARGET atau OFFSITE_RCLONE_REMOTE):
+   # 0 2 * * * $HOME/mia-hq/scripts/backup-prod-db.sh >> $HOME/mia-backups/backup.log 2>&1
    ```

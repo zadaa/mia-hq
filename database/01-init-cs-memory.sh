@@ -86,16 +86,10 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "cs_support" -v off
   WHERE is_escalated = TRUE
   ORDER BY escalated_at DESC;
 
-  -- T5: Role terpisah khusus Virtual Office Dashboard (least-privilege, hanya cs_support)
-  DO \$\$
-  BEGIN
-    IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = :'office_user') THEN
-      EXECUTE format('CREATE ROLE %I LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT', :'office_user', :'office_pass');
-    ELSE
-      EXECUTE format('ALTER ROLE %I WITH PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT', :'office_user', :'office_pass');
-    END IF;
-  END
-  \$\$;
+  -- T5 & A.1: Role terpisah khusus Virtual Office Dashboard (least-privilege, hanya cs_support)
+  SELECT format('CREATE ROLE %I LOGIN', :'office_user')
+  WHERE NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = :'office_user')\gexec
+  ALTER ROLE :"office_user" WITH LOGIN PASSWORD :'office_pass' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
 
   REVOKE ALL ON DATABASE cs_support FROM PUBLIC;
   GRANT CONNECT ON DATABASE cs_support TO :"office_user";
@@ -106,7 +100,7 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "cs_support" -v off
 EOSQL
 
 # Pastikan role dashboard TIDAK punya akses sama sekali ke database internal n8n
-psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -v office_user="$OFFICE_DB_USER" <<-EOSQL
-  REVOKE ALL ON DATABASE "$POSTGRES_DB" FROM PUBLIC;
-  REVOKE ALL ON DATABASE "$POSTGRES_DB" FROM :"office_user";
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -v n8n_db="$POSTGRES_DB" -v office_user="$OFFICE_DB_USER" <<-EOSQL
+  REVOKE ALL ON DATABASE :"n8n_db" FROM PUBLIC;
+  REVOKE ALL ON DATABASE :"n8n_db" FROM :"office_user";
 EOSQL

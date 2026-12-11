@@ -23,7 +23,7 @@ const salt = crypto.randomBytes(16).toString('hex');
 const derived = crypto.scryptSync(password, salt, 64, { N: 16384, r: 8, p: 1 }).toString('hex');
 const hash = `scrypt$${salt}$${derived}`;
 
-console.log('\nSalin baris berikut ke file .env Anda (jangan bagikan ke publik):\n');
-console.log(`OFFICE_ADMIN_PASSWORD_HASH=${hash}`);
+console.log('\nSalin baris berikut ke file .env Anda (WAJIB diapit kutip tunggal agar tanda $ tidak diubah Docker Compose):\n');
+console.log(`OFFICE_ADMIN_PASSWORD_HASH='${hash}'`);
 console.log('\nTips: Untuk generate OFFICE_SESSION_SECRET (64 karakter hex):');
 console.log(`OFFICE_SESSION_SECRET=${crypto.randomBytes(32).toString('hex')}\n`);
