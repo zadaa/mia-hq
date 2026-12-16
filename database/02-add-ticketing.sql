@@ -8,8 +8,24 @@
 -- ============================================================================
 
 -- 1. Tambah kolom status persetujuan tiket pada escalation_logs
-ALTER TABLE escalation_logs
-    ADD COLUMN IF NOT EXISTS ticket_approval_status VARCHAR(24) NOT NULL DEFAULT 'pending';
+-- B.5: Hanya saat kolom pertama kali dibuat, tandai baris lama sebagai 'declined'
+-- agar eskalasi lama tidak tiba-tiba muncul sebagai pending di dashboard.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'escalation_logs'
+          AND column_name = 'ticket_approval_status'
+    ) THEN
+        ALTER TABLE escalation_logs
+            ADD COLUMN ticket_approval_status VARCHAR(24) NOT NULL DEFAULT 'pending';
+        UPDATE escalation_logs
+            SET ticket_approval_status = 'declined';
+    END IF;
+END
+$$;
 
 ALTER TABLE escalation_logs
     ADD COLUMN IF NOT EXISTS ticket_id BIGINT;
@@ -36,6 +52,11 @@ CREATE TABLE IF NOT EXISTS support_tickets (
     resolved_at     TIMESTAMPTZ
 );
 
+-- B.2: Cegah lebih dari 1 tiket untuk eskalasi yang sama (race condition guard)
+CREATE UNIQUE INDEX IF NOT EXISTS uq_support_tickets_escalation_id
+    ON support_tickets (escalation_id)
+    WHERE escalation_id IS NOT NULL;
+
 CREATE INDEX IF NOT EXISTS idx_support_tickets_session
     ON support_tickets (session_id, created_at DESC);
 
@@ -49,15 +70,20 @@ CREATE INDEX IF NOT EXISTS idx_support_tickets_code
     ON support_tickets (ticket_code);
 
 -- 3. Tabel Timeline Progres Tiket
+-- A.2: Pisahkan `actor` (tampilan publik: 'Tim Support' / nama PIC) dari `updated_by` (audit internal username login)
 CREATE TABLE IF NOT EXISTS ticket_updates (
     id          BIGSERIAL PRIMARY KEY,
     ticket_id   BIGINT NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
     status      VARCHAR(24) NOT NULL,
     note        TEXT NOT NULL,
     actor       VARCHAR(64) NOT NULL DEFAULT 'Tim Support',
+    updated_by  VARCHAR(64),
     is_public   BOOLEAN NOT NULL DEFAULT TRUE,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE ticket_updates
+    ADD COLUMN IF NOT EXISTS updated_by VARCHAR(64);
 
 CREATE INDEX IF NOT EXISTS idx_ticket_updates_ticket
     ON ticket_updates (ticket_id, created_at ASC);

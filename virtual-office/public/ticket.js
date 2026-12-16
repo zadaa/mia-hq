@@ -87,7 +87,6 @@
     const prioLabel = String(t.priority || 'normal').toUpperCase();
     document.getElementById('metaCategory').textContent = `${catLabel} • Prioritas ${prioLabel}`;
     document.getElementById('metaUpdated').textContent = formatDateWib(t.updated_at || t.created_at);
-    document.getElementById('ticketSummary').textContent = t.summary || '-';
 
     // Render timeline safely using DOM APIs (zero innerHTML)
     timelineList.textContent = '';
