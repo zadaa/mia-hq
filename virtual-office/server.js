@@ -129,6 +129,10 @@ const pool = new Pool({
   password: process.env.PGPASSWORD
 });
 
+pool.on('error', (err) => {
+  console.error('[MIA HQ ERROR] Koneksi database:', err.message);
+});
+
 // ============================================================================
 // CRYPTO & SESSION HELPERS (K1, S1)
 // ============================================================================
@@ -1543,7 +1547,7 @@ app.get('/api/tickets/:id', async (req, res) => {
 });
 
 app.post('/api/tickets', waActionLimiter, async (req, res) => {
-  const client = await pool.connect();
+  let client = null;
   let inTx = false;
   try {
     const body = req.body || {};
@@ -1564,6 +1568,7 @@ app.post('/api/tickets', waActionLimiter, async (req, res) => {
     const notifyCustomer = body.notifyCustomer !== false;
 
     // B.2: Transaksi + SELECT ... FOR UPDATE mencegah duplikasi tiket saat request bersamaan
+    client = await pool.connect();
     await client.query('BEGIN');
     inTx = true;
 
@@ -1600,8 +1605,9 @@ app.post('/api/tickets', waActionLimiter, async (req, res) => {
       sessionId = sessionId || esc.session_id;
       rawCustomerName = rawCustomerName || sessInfo.rows[0]?.customer_name || '';
       category = category || esc.category || 'bug';
-      subject = subject || friendlyTicketSubject(esc.reason, category);
-      summary = summary || String(esc.reason || 'Laporan eskalasi Customer Support.');
+      // Jangan pernah pakai esc.reason (catatan internal AI) sebagai topik publik; selalu ambil default kategori jika kosong
+      if (!subject) subject = friendlyTicketSubject('', category);
+      summary = summary || 'Laporan eskalasi Customer Support.';
     }
 
     if (!isValidSessionId(sessionId)) {
@@ -1617,7 +1623,7 @@ app.post('/api/tickets', waActionLimiter, async (req, res) => {
     // A.3: Jangan pernah fallback ke nomor WA — pakai 'Pelanggan'
     const customerName = safePublicCustomerName(rawCustomerName);
     const safeCategory = ['bug', 'nanya_data', 'human_error', 'umum'].includes(category) ? category : 'bug';
-    subject = friendlyTicketSubject(subject, safeCategory);
+    subject = subject ? friendlyTicketSubject(subject, safeCategory) : friendlyTicketSubject('', safeCategory);
     if (!summary) summary = subject;
 
     const trackingToken = generateTrackingToken();
@@ -1705,7 +1711,7 @@ app.post('/api/tickets', waActionLimiter, async (req, res) => {
       customerNotified
     });
   } catch (err) {
-    if (inTx) {
+    if (client && inTx) {
       await client.query('ROLLBACK').catch(() => {});
     }
     // B.2: Jika tetap terjadi unique violation pada escalation_id, kembalikan tiket yang sudah ada
@@ -1729,7 +1735,7 @@ app.post('/api/tickets', waActionLimiter, async (req, res) => {
     }
     return handleInternalError(res, 'POST /api/tickets', err);
   } finally {
-    client.release();
+    client?.release();
   }
 });
 

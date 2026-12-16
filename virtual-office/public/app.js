@@ -1329,16 +1329,15 @@ function renderTickets() {
 function openCreateTicketModal(ctx) {
   createTicketModal.ctx = ctx;
   createTicketModal.target.textContent = `Pelapor: ${ctx.customerName || ctx.sessionId} (${ctx.sessionId})${ctx.escalationId ? ` • #ESC-${ctx.escalationId}` : ''}`;
-  const rawSub = String(ctx.subject || '').trim();
-  const isInternalReason = !rawSub || /^Terdeteksi kata kunci eskalasi|^Sentimen pelanggan|^Eskalasi (otomatis|manual)/i.test(rawSub);
+  // Selalu isi awal topik dari kategori (jangan pakai alasan eskalasi internal AI; admin tetap bebas mengubahnya)
   const defaultByCat = {
     bug: 'Laporan Gangguan Teknis / Bug Sistem',
     nanya_data: 'Permintaan Bantuan & Informasi Data',
     human_error: 'Bantuan Kendala Penggunaan / Akun',
     umum: 'Permintaan Bantuan Customer Support'
   };
-  createTicketModal.subject.value = isInternalReason ? (defaultByCat[ctx.category] || 'Permintaan Bantuan Customer Support') : rawSub;
-  createTicketModal.summary.value = ctx.summary || '';
+  createTicketModal.subject.value = defaultByCat[ctx.category] || 'Permintaan Bantuan Customer Support';
+  createTicketModal.summary.value = '';
   createTicketModal.priority.value = ctx.category === 'bug' ? 'high' : 'normal';
   createTicketModal.pic.value = '';
   createTicketModal.notify.checked = true;
