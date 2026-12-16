@@ -40,6 +40,7 @@ const els = {
   headerAgentRole: document.getElementById('headerAgentRole'),
   navChatCount: document.getElementById('navChatCount'),
   navEscCount: document.getElementById('navEscCount'),
+  navTicketCount: document.getElementById('navTicketCount'),
   hudKpiTitle: document.getElementById('hudKpiTitle'),
   hudKpiSummary: document.getElementById('hudKpiSummary'),
   energyValue: document.getElementById('energyValue'),
@@ -137,6 +138,8 @@ function onAuthenticated(user, csrfToken) {
       loadSessionMessages(state.selectedSessionId);
     } else if (state.activeTab === 'chats' || state.activeTab === 'escalations') {
       loadSessions();
+    } else if (state.activeTab === 'tickets') {
+      loadTickets();
     }
   }, 3000);
 }
@@ -222,6 +225,7 @@ function switchTab(tab) {
   if (!state.authenticated) return;
   if (tab === 'kb') loadKnowledgeBase();
   if (tab === 'chats' || tab === 'escalations') loadSessions();
+  if (tab === 'tickets') loadTickets();
   if (tab === 'kpi') renderKpiBoard();
   if (tab === 'reports') loadReport();
 }
@@ -352,8 +356,10 @@ async function loadState() {
     els.metricMessages.textContent = `${data.stats.messagesToday} / ${data.stats.totalMessages}`;
     els.metricEscalations.textContent = `${data.stats.activeEscalations}`;
     els.escalationPill.classList.toggle('has-alert', data.stats.activeEscalations > 0);
+    state.publicBaseUrl = data.publicBaseUrl || window.location.origin;
     els.navChatCount.textContent = data.stats.totalSessions;
     els.navEscCount.textContent = data.stats.activeEscalations;
+    if (els.navTicketCount) els.navTicketCount.textContent = data.stats.openTickets || 0;
 
     const working = data.stats.workingAgents || 0;
     const total = data.stats.totalAgents || 5;
@@ -594,18 +600,30 @@ function renderSessionsLists() {
     els.escalationsList.innerHTML = '<div class="empty-state">Tidak ada eskalasi aktif — semua percakapan ditangani AI dengan aman!</div>';
   } else {
     els.escalationsList.innerHTML = escalated
-      .map((s) => `
+      .map((s) => {
+        const hasTicket = Boolean(s.ticket_code && s.tracking_token);
+        const ticketUrl = hasTicket ? `${state.publicBaseUrl || window.location.origin}/t/${s.tracking_token}` : '';
+        return `
         <div class="session-card escalated">
           <div class="session-info" data-action="open-wa-session" data-session-id="${escapeHtml(s.session_id)}">
-            <div class="session-title">🚨 ${escapeHtml(s.customer_name)} (${escapeHtml(s.session_id)}) ${renderCategoryBadge(s.last_category)}</div>
+            <div class="session-title">
+              🚨 ${escapeHtml(s.customer_name)} (${escapeHtml(s.session_id)})
+              ${renderCategoryBadge(s.last_category)}
+              ${hasTicket ? `<span class="ticket-code-pill">🎫 ${escapeHtml(s.ticket_code)}</span>` : ''}
+            </div>
             <div class="session-preview">Alasan: ${escapeHtml(s.escalation_reason || 'Eskalasi ke Admin')}</div>
           </div>
           <div class="btn-row">
+            ${hasTicket
+              ? `<button type="button" class="pixel-btn small" data-action="copy-ticket-link" data-url="${escapeHtml(ticketUrl)}">🔗 Copy Link</button>`
+              : `<button type="button" class="pixel-btn primary small" data-action="open-create-ticket" data-session-id="${escapeHtml(s.session_id)}" data-escalation-id="${escapeHtml(s.latest_escalation_id || '')}" data-customer-name="${escapeHtml(s.customer_name)}" data-category="${escapeHtml(s.last_category || 'bug')}" data-reason="${escapeHtml(s.escalation_reason || '')}" data-summary="${escapeHtml(s.last_message || '')}">🎫 Buat Tiket</button>`
+            }
             <button type="button" class="pixel-btn small" data-action="open-wa-session" data-session-id="${escapeHtml(s.session_id)}">💬 Balas</button>
-            <button type="button" class="pixel-btn primary small" data-action="toggle-pause" data-session-id="${escapeHtml(s.session_id)}" data-pause="false">▶ Resume AI</button>
+            <button type="button" class="pixel-btn small" data-action="toggle-pause" data-session-id="${escapeHtml(s.session_id)}" data-pause="false">▶ Resume AI</button>
           </div>
         </div>
-      `)
+      `;
+      })
       .join('');
   }
 }
@@ -664,6 +682,28 @@ document.addEventListener('click', (e) => {
   } else if (action === 'open-escalate-modal') {
     e.stopPropagation();
     openEscalateModal(target.dataset.sessionId, target.dataset.customerName || '');
+  } else if (action === 'open-create-ticket') {
+    e.stopPropagation();
+    openCreateTicketModal({
+      sessionId: target.dataset.sessionId || '',
+      escalationId: target.dataset.escalationId ? Number(target.dataset.escalationId) : null,
+      customerName: target.dataset.customerName || '',
+      category: target.dataset.category || 'bug',
+      subject: target.dataset.reason || '',
+      summary: target.dataset.summary || ''
+    });
+  } else if (action === 'decline-ticket') {
+    e.stopPropagation();
+    declineEscalationTicket(Number(target.dataset.escalationId));
+  } else if (action === 'open-update-ticket') {
+    e.stopPropagation();
+    openUpdateTicketModal(Number(target.dataset.ticketId));
+  } else if (action === 'copy-ticket-link') {
+    e.stopPropagation();
+    copyTrackingLink(target.dataset.url || '');
+  } else if (action === 'open-ticket-portal') {
+    e.stopPropagation();
+    if (target.dataset.url) window.open(target.dataset.url, '_blank', 'noopener,noreferrer');
   }
 });
 
@@ -1135,6 +1175,313 @@ if (reportEls.sendWaBtn) {
     }
   });
 }
+
+// ============================================================================
+// SUPPORT TICKETS & REPORTER TRACKING CONTROLLER
+// ============================================================================
+state.tickets = [];
+state.pendingEscalations = [];
+
+const ticketEls = {
+  statusFilter: document.getElementById('ticketStatusFilter'),
+  refreshBtn: document.getElementById('refreshTicketsBtn'),
+  pendingSection: document.getElementById('pendingTicketsSection'),
+  pendingList: document.getElementById('pendingTicketsList'),
+  list: document.getElementById('ticketsList'),
+  toast: document.getElementById('ticketsToast')
+};
+
+const createTicketModal = {
+  backdrop: document.getElementById('createTicketModal'),
+  target: document.getElementById('ctModalTarget'),
+  subject: document.getElementById('ctSubjectInput'),
+  summary: document.getElementById('ctSummaryInput'),
+  priority: document.getElementById('ctPrioritySelect'),
+  pic: document.getElementById('ctPicInput'),
+  notify: document.getElementById('ctNotifyCustomer'),
+  status: document.getElementById('ctModalStatus'),
+  confirmBtn: document.getElementById('confirmCreateTicketBtn'),
+  ctx: null
+};
+
+const updateTicketModal = {
+  backdrop: document.getElementById('updateTicketModal'),
+  target: document.getElementById('utModalTarget'),
+  statusSelect: document.getElementById('utStatusSelect'),
+  prioritySelect: document.getElementById('utPrioritySelect'),
+  picInput: document.getElementById('utPicInput'),
+  noteInput: document.getElementById('utNoteInput'),
+  notify: document.getElementById('utNotifyCustomer'),
+  historyBox: document.getElementById('utHistoryBox'),
+  statusMsg: document.getElementById('utModalStatus'),
+  confirmBtn: document.getElementById('confirmUpdateTicketBtn'),
+  ticketId: null
+};
+
+const TICKET_STATUS_TEXT = {
+  open: '🟡 OPEN',
+  in_progress: '🔵 IN PROGRESS',
+  waiting_user: '🟠 WAITING USER',
+  resolved: '✅ RESOLVED',
+  closed: '⚫ CLOSED'
+};
+
+function showTicketToast(msg) {
+  if (!ticketEls.toast) return;
+  ticketEls.toast.textContent = msg;
+  setTimeout(() => {
+    if (ticketEls.toast.textContent === msg) ticketEls.toast.textContent = '';
+  }, 4500);
+}
+
+async function copyTrackingLink(url) {
+  if (!url) return;
+  try {
+    await navigator.clipboard.writeText(url);
+    showTicketToast(`✅ Link tracking tersalin: ${url}`);
+  } catch {
+    window.prompt('Salin link tracking pelapor berikut:', url);
+  }
+}
+
+async function loadTickets() {
+  if (!state.authenticated || !ticketEls.list) return;
+  try {
+    const status = ticketEls.statusFilter ? ticketEls.statusFilter.value : 'all';
+    const res = await apiFetch(`/api/tickets?status=${encodeURIComponent(status)}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    state.tickets = data.tickets || [];
+    state.pendingEscalations = data.pendingEscalations || [];
+    if (data.publicBaseUrl) state.publicBaseUrl = data.publicBaseUrl;
+    renderTickets();
+  } catch (err) {
+    console.error('loadTickets error:', err);
+  }
+}
+
+function renderTickets() {
+  if (!ticketEls.list) return;
+
+  if (ticketEls.pendingSection && ticketEls.pendingList) {
+    if (state.pendingEscalations.length === 0) {
+      ticketEls.pendingSection.classList.add('hidden');
+      ticketEls.pendingList.innerHTML = '';
+    } else {
+      ticketEls.pendingSection.classList.remove('hidden');
+      ticketEls.pendingList.innerHTML = state.pendingEscalations
+        .map((e) => `
+          <div class="session-card escalated">
+            <div class="session-info">
+              <div class="session-title">
+                ⏳ #ESC-${Number(e.id)} • ${escapeHtml(e.customer_name)} (${escapeHtml(e.session_id)})
+                ${renderCategoryBadge(e.category)}
+              </div>
+              <div class="session-preview">${escapeHtml(e.reason || e.trigger_message || 'Menunggu keputusan tiket')}</div>
+            </div>
+            <div class="btn-row">
+              <button type="button" class="pixel-btn primary small" data-action="open-create-ticket" data-session-id="${escapeHtml(e.session_id)}" data-escalation-id="${Number(e.id)}" data-customer-name="${escapeHtml(e.customer_name)}" data-category="${escapeHtml(e.category || 'bug')}" data-reason="${escapeHtml(e.reason || '')}" data-summary="${escapeHtml(e.trigger_message || e.reason || '')}">🎫 Buat Tiket</button>
+              <button type="button" class="pixel-btn small" data-action="decline-ticket" data-escalation-id="${Number(e.id)}">✕ Tidak Perlu</button>
+            </div>
+          </div>
+        `)
+        .join('');
+    }
+  }
+
+  if (state.tickets.length === 0) {
+    ticketEls.list.innerHTML = '<div class="empty-state">Belum ada tiket pada filter status ini.</div>';
+    return;
+  }
+
+  ticketEls.list.innerHTML = state.tickets
+    .map((t) => {
+      const safeStatus = ['open', 'in_progress', 'waiting_user', 'resolved', 'closed'].includes(t.status) ? t.status : 'open';
+      const safePrio = ['low', 'normal', 'high', 'urgent'].includes(t.priority) ? t.priority : 'normal';
+      return `
+        <div class="session-card ${safeStatus === 'open' || safeStatus === 'in_progress' ? 'escalated' : ''}">
+          <div class="session-info">
+            <div class="session-title">
+              <span class="ticket-code-pill">${escapeHtml(t.ticket_code)}</span>
+              <span class="ticket-status-pill ${safeStatus}">${TICKET_STATUS_TEXT[safeStatus] || escapeHtml(safeStatus)}</span>
+              <span class="ticket-prio-pill ${safePrio}">${escapeHtml(safePrio)}</span>
+              ${renderCategoryBadge(t.category)}
+            </div>
+            <div style="font-size:13px; font-weight:600; margin-top:4px;">${escapeHtml(t.subject)}</div>
+            <div class="session-preview">
+              👤 ${escapeHtml(t.customer_name)} (${escapeHtml(t.session_id)})
+              ${t.assigned_to ? ` • 🛠️ PIC: ${escapeHtml(t.assigned_to)}` : ''}
+              • 🕒 ${escapeHtml(formatTime(t.updated_at || t.created_at))}
+            </div>
+            ${t.latest_note ? `<div class="session-preview" style="color:#b8c7ea;">📝 ${escapeHtml(t.latest_note)}</div>` : ''}
+          </div>
+          <div class="btn-row" style="flex-wrap:wrap; justify-content:flex-end;">
+            <button type="button" class="pixel-btn primary small" data-action="open-update-ticket" data-ticket-id="${Number(t.id)}">✏️ Update</button>
+            <button type="button" class="pixel-btn small" data-action="copy-ticket-link" data-url="${escapeHtml(t.tracking_url)}">🔗 Copy Link</button>
+            <button type="button" class="pixel-btn small" data-action="open-ticket-portal" data-url="${escapeHtml(t.tracking_url)}">👁️ Portal</button>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function openCreateTicketModal(ctx) {
+  createTicketModal.ctx = ctx;
+  createTicketModal.target.textContent = `Pelapor: ${ctx.customerName || ctx.sessionId} (${ctx.sessionId})${ctx.escalationId ? ` • #ESC-${ctx.escalationId}` : ''}`;
+  createTicketModal.subject.value = ctx.subject || 'Laporan Kendala Support';
+  createTicketModal.summary.value = ctx.summary || ctx.subject || '';
+  createTicketModal.priority.value = ctx.category === 'bug' ? 'high' : 'normal';
+  createTicketModal.pic.value = '';
+  createTicketModal.notify.checked = true;
+  createTicketModal.status.textContent = '';
+  createTicketModal.backdrop.classList.remove('hidden');
+  createTicketModal.subject.focus();
+}
+
+function closeCreateTicketModal() {
+  createTicketModal.backdrop.classList.add('hidden');
+}
+
+async function declineEscalationTicket(escalationId) {
+  if (!escalationId) return;
+  const res = await apiFetch(`/api/escalations/${encodeURIComponent(escalationId)}/decline-ticket`, { method: 'POST' });
+  if (res.ok) {
+    showTicketToast(`👌 Pembuatan tiket untuk #ESC-${escalationId} dilewati.`);
+    await Promise.all([loadTickets(), loadSessions()]);
+  }
+}
+
+async function openUpdateTicketModal(ticketId) {
+  if (!ticketId) return;
+  updateTicketModal.ticketId = ticketId;
+  updateTicketModal.statusMsg.textContent = 'Memuat detail tiket...';
+  updateTicketModal.noteInput.value = '';
+  updateTicketModal.historyBox.innerHTML = '';
+  updateTicketModal.backdrop.classList.remove('hidden');
+
+  try {
+    const res = await apiFetch(`/api/tickets/${encodeURIComponent(ticketId)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      updateTicketModal.statusMsg.textContent = `❌ ${data.error || 'Gagal memuat tiket.'}`;
+      return;
+    }
+    const t = data.ticket;
+    updateTicketModal.target.textContent = `${t.ticket_code} — ${t.customer_name} (${t.session_id})`;
+    updateTicketModal.statusSelect.value = t.status || 'in_progress';
+    updateTicketModal.prioritySelect.value = t.priority || 'normal';
+    updateTicketModal.picInput.value = t.assigned_to || '';
+    updateTicketModal.notify.checked = true;
+    updateTicketModal.statusMsg.textContent = '';
+
+    const updates = data.updates || [];
+    updateTicketModal.historyBox.innerHTML = updates
+      .slice(-5)
+      .reverse()
+      .map((u) => `
+        <div class="ticket-history-row">
+          <div class="ticket-history-meta">${escapeHtml(u.actor || 'Tim')} • ${escapeHtml(String(u.status || '').toUpperCase())} • ${escapeHtml(formatTime(u.created_at))}</div>
+          <div>${escapeHtml(u.note)}</div>
+        </div>
+      `)
+      .join('');
+    updateTicketModal.noteInput.focus();
+  } catch {
+    updateTicketModal.statusMsg.textContent = '❌ Gagal menghubungi server.';
+  }
+}
+
+function closeUpdateTicketModal() {
+  updateTicketModal.backdrop.classList.add('hidden');
+}
+
+ticketEls.statusFilter?.addEventListener('change', loadTickets);
+ticketEls.refreshBtn?.addEventListener('click', loadTickets);
+document.getElementById('closeCreateTicketBtn')?.addEventListener('click', closeCreateTicketModal);
+document.getElementById('cancelCreateTicketBtn')?.addEventListener('click', closeCreateTicketModal);
+createTicketModal.backdrop?.addEventListener('click', (e) => {
+  if (e.target === createTicketModal.backdrop) closeCreateTicketModal();
+});
+document.getElementById('closeUpdateTicketBtn')?.addEventListener('click', closeUpdateTicketModal);
+document.getElementById('cancelUpdateTicketBtn')?.addEventListener('click', closeUpdateTicketModal);
+updateTicketModal.backdrop?.addEventListener('click', (e) => {
+  if (e.target === updateTicketModal.backdrop) closeUpdateTicketModal();
+});
+
+createTicketModal.confirmBtn?.addEventListener('click', async () => {
+  const ctx = createTicketModal.ctx;
+  if (!ctx || !ctx.sessionId) return;
+  createTicketModal.confirmBtn.disabled = true;
+  createTicketModal.status.textContent = 'Membuat tiket & mengirim link tracking ke pelapor...';
+
+  try {
+    const res = await apiFetch('/api/tickets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: ctx.sessionId,
+        escalationId: ctx.escalationId,
+        customerName: ctx.customerName,
+        category: ctx.category,
+        subject: createTicketModal.subject.value.trim(),
+        summary: createTicketModal.summary.value.trim(),
+        priority: createTicketModal.priority.value,
+        assignedTo: createTicketModal.pic.value.trim(),
+        notifyCustomer: createTicketModal.notify.checked
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      createTicketModal.status.textContent = `❌ ${data.error || 'Gagal membuat tiket.'}`;
+      return;
+    }
+    createTicketModal.status.textContent = `✅ Tiket ${data.ticket.ticket_code} dibuat!${data.customerNotified ? ' Link tracking terkirim ke WA pelapor.' : ''}`;
+    await Promise.all([loadState(), loadSessions(), loadTickets()]);
+    setTimeout(closeCreateTicketModal, 900);
+  } catch {
+    createTicketModal.status.textContent = '❌ Gagal menghubungi server.';
+  } finally {
+    createTicketModal.confirmBtn.disabled = false;
+  }
+});
+
+updateTicketModal.confirmBtn?.addEventListener('click', async () => {
+  if (!updateTicketModal.ticketId) return;
+  const note = updateTicketModal.noteInput.value.trim();
+  if (!note) {
+    updateTicketModal.statusMsg.textContent = '❌ Catatan progres wajib diisi.';
+    return;
+  }
+  updateTicketModal.confirmBtn.disabled = true;
+  updateTicketModal.statusMsg.textContent = 'Menyimpan pembaruan & mengirim notifikasi WA...';
+
+  try {
+    const res = await apiFetch(`/api/tickets/${encodeURIComponent(updateTicketModal.ticketId)}/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status: updateTicketModal.statusSelect.value,
+        priority: updateTicketModal.prioritySelect.value,
+        assignedTo: updateTicketModal.picInput.value.trim(),
+        note,
+        notifyCustomer: updateTicketModal.notify.checked
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      updateTicketModal.statusMsg.textContent = `❌ ${data.error || 'Gagal memperbarui tiket.'}`;
+      return;
+    }
+    updateTicketModal.statusMsg.textContent = `✅ Status tiket diperbarui!${data.customerNotified ? ' Notifikasi WA terkirim ke pelapor.' : ''}`;
+    await Promise.all([loadState(), loadTickets(), loadSessions()]);
+    setTimeout(closeUpdateTicketModal, 900);
+  } catch {
+    updateTicketModal.statusMsg.textContent = '❌ Gagal menghubungi server.';
+  } finally {
+    updateTicketModal.confirmBtn.disabled = false;
+  }
+});
 
 // Initialize 2D Pixel Office & verify auth before polling
 window.addEventListener('DOMContentLoaded', () => {

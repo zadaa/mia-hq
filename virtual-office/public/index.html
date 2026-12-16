@@ -85,6 +85,11 @@
             <span>Escalations</span>
             <span class="badge danger" id="navEscCount">0</span>
           </button>
+          <button class="nav-item" data-tab="tickets">
+            <span class="nav-icon">🎫</span>
+            <span>Tickets</span>
+            <span class="badge" id="navTicketCount">0</span>
+          </button>
           <button class="nav-item" data-tab="kb">
             <span class="nav-icon">📚</span>
             <span>Knowledge Base</span>
@@ -203,6 +208,32 @@
           </div>
         </section>
 
+        <!-- TAB 4B: SUPPORT TICKETS & REPORTER TRACKING -->
+        <section class="tab-panel" id="tab-tickets">
+          <div class="panel-header">
+            <h2>🎫 Support Tickets &amp; Monitoring Pelapor</h2>
+            <div class="btn-row">
+              <select id="ticketStatusFilter" class="pixel-select small">
+                <option value="all">Semua Status</option>
+                <option value="open">🟡 Open</option>
+                <option value="in_progress">🔵 In Progress</option>
+                <option value="waiting_user">🟠 Waiting User</option>
+                <option value="resolved">✅ Resolved</option>
+                <option value="closed">⚫ Closed</option>
+              </select>
+              <button class="pixel-btn small" id="refreshTicketsBtn">↻ Refresh</button>
+            </div>
+          </div>
+          <div id="pendingTicketsSection" class="hidden" style="margin-bottom:14px;">
+            <h3 class="section-subtitle" style="margin-top:0; color:#ffd67a;">⏳ Eskalasi Menunggu Persetujuan Pembuatan Tiket</h3>
+            <div class="sessions-list" id="pendingTicketsList"></div>
+          </div>
+          <div id="ticketsToast" class="status-msg" style="margin-bottom:8px;"></div>
+          <div class="sessions-list" id="ticketsList">
+            <div class="empty-state">Belum ada tiket support tercatat.</div>
+          </div>
+        </section>
+
         <!-- TAB 5: KNOWLEDGE BASE EDITOR -->
         <section class="tab-panel" id="tab-kb">
           <div class="panel-header">
@@ -310,6 +341,89 @@
       <div class="modal-footer">
         <button class="pixel-btn" id="cancelEscModalBtn">Batal</button>
         <button class="pixel-btn danger" id="confirmEscModalBtn">🚨 Konfirmasi Eskalasi</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL BUAT TIKET SUPPORT -->
+  <div class="modal-backdrop hidden" id="createTicketModal">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>🎫 Buat Tiket Monitoring Pelapor</h3>
+        <button type="button" class="pixel-btn small" id="closeCreateTicketBtn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-target" id="ctModalTarget">Pelapor: -</div>
+        <label class="modal-label" for="ctSubjectInput">Judul / Topik Masalah:</label>
+        <input type="text" id="ctSubjectInput" class="login-input" maxlength="180" placeholder="Contoh: Gagal login / error 500 saat simpan data" />
+        <label class="modal-label" for="ctSummaryInput">Ringkasan Laporan (tampil di portal pelapor):</label>
+        <textarea id="ctSummaryInput" class="modal-textarea" rows="3" maxlength="1500"></textarea>
+        <div class="ticket-form-row">
+          <div>
+            <label class="modal-label" for="ctPrioritySelect">Prioritas:</label>
+            <select id="ctPrioritySelect" class="pixel-select small" style="width:100%;">
+              <option value="low">Low</option>
+              <option value="normal" selected>Normal</option>
+              <option value="high">High</option>
+              <option value="urgent">Urgent</option>
+            </select>
+          </div>
+          <div>
+            <label class="modal-label" for="ctPicInput">PIC / Tim Penangan:</label>
+            <input type="text" id="ctPicInput" class="login-input" maxlength="60" placeholder="Tim Teknis / Nama PIC" />
+          </div>
+        </div>
+        <label class="modal-check"><input type="checkbox" id="ctNotifyCustomer" checked /> Kirim kode tiket &amp; link tracking ke WA Pelapor</label>
+        <div id="ctModalStatus" class="status-msg"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="pixel-btn" id="cancelCreateTicketBtn">Batal</button>
+        <button type="button" class="pixel-btn primary" id="confirmCreateTicketBtn">🎫 Buat &amp; Kirim Link</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL UPDATE STATUS TIKET -->
+  <div class="modal-backdrop hidden" id="updateTicketModal">
+    <div class="modal-box" style="max-width:540px;">
+      <div class="modal-header">
+        <h3>✏️ Update Progres Tiket</h3>
+        <button type="button" class="pixel-btn small" id="closeUpdateTicketBtn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-target" id="utModalTarget">Tiket: -</div>
+        <div class="ticket-form-row">
+          <div>
+            <label class="modal-label" for="utStatusSelect">Status Tiket:</label>
+            <select id="utStatusSelect" class="pixel-select small" style="width:100%;">
+              <option value="open">🟡 Open</option>
+              <option value="in_progress">🔵 In Progress</option>
+              <option value="waiting_user">🟠 Waiting User</option>
+              <option value="resolved">✅ Resolved (Selesai)</option>
+              <option value="closed">⚫ Closed</option>
+            </select>
+          </div>
+          <div>
+            <label class="modal-label" for="utPrioritySelect">Prioritas:</label>
+            <select id="utPrioritySelect" class="pixel-select small" style="width:100%;">
+              <option value="low">Low</option>
+              <option value="normal">Normal</option>
+              <option value="high">High</option>
+              <option value="urgent">Urgent</option>
+            </select>
+          </div>
+        </div>
+        <label class="modal-label" for="utPicInput">PIC / Penanggung Jawab:</label>
+        <input type="text" id="utPicInput" class="login-input" maxlength="60" placeholder="Contoh: Tim Backend / Rei" />
+        <label class="modal-label" for="utNoteInput">Catatan Progres (ditampilkan ke pelapor &amp; dikirim ke WA):</label>
+        <textarea id="utNoteInput" class="modal-textarea" rows="3" maxlength="1500" placeholder="Contoh: Bug sudah ditemukan pada layanan login, tim sedang menyiapkan patch..."></textarea>
+        <label class="modal-check"><input type="checkbox" id="utNotifyCustomer" checked /> Kirim notifikasi update status otomatis ke WA Pelapor</label>
+        <div id="utHistoryBox" class="ticket-history-mini"></div>
+        <div id="utModalStatus" class="status-msg"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="pixel-btn" id="cancelUpdateTicketBtn">Batal</button>
+        <button type="button" class="pixel-btn primary" id="confirmUpdateTicketBtn">💾 Simpan &amp; Update</button>
       </div>
     </div>
   </div>

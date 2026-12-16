@@ -55,19 +55,65 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "cs_support" -v off
 
   -- 3. Tabel Log Eskalasi (Tahap 5 & 6: Audit & Monitoring)
   CREATE TABLE IF NOT EXISTS escalation_logs (
-      id               BIGSERIAL PRIMARY KEY,
-      session_id       VARCHAR(32) NOT NULL,
-      trigger_type     VARCHAR(32) NOT NULL CHECK (trigger_type IN ('keyword', 'ai_sentiment', 'manual')),
-      trigger_message  TEXT,
-      reason           TEXT,
-      category         VARCHAR(32),
-      admin_notified   BOOLEAN NOT NULL DEFAULT FALSE,
-      resolved_at      TIMESTAMPTZ,
-      created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      id                      BIGSERIAL PRIMARY KEY,
+      session_id              VARCHAR(32) NOT NULL,
+      trigger_type            VARCHAR(32) NOT NULL CHECK (trigger_type IN ('keyword', 'ai_sentiment', 'manual')),
+      trigger_message         TEXT,
+      reason                  TEXT,
+      category                VARCHAR(32),
+      admin_notified          BOOLEAN NOT NULL DEFAULT FALSE,
+      ticket_approval_status  VARCHAR(24) NOT NULL DEFAULT 'pending',
+      ticket_id               BIGINT,
+      resolved_at             TIMESTAMPTZ,
+      created_at              TIMESTAMPTZ NOT NULL DEFAULT NOW()
   );
 
   CREATE INDEX IF NOT EXISTS idx_escalation_logs_session
       ON escalation_logs (session_id, created_at DESC);
+
+  -- 4. Tabel Tiket Support & Timeline Progres (Monitoring Pelapor)
+  CREATE TABLE IF NOT EXISTS support_tickets (
+      id              BIGSERIAL PRIMARY KEY,
+      ticket_code     VARCHAR(32) UNIQUE NOT NULL,
+      tracking_token  VARCHAR(64) UNIQUE NOT NULL,
+      escalation_id   BIGINT REFERENCES escalation_logs(id) ON DELETE SET NULL,
+      session_id      VARCHAR(32) NOT NULL,
+      customer_name   VARCHAR(128) NOT NULL DEFAULT 'Pelanggan',
+      category        VARCHAR(32) NOT NULL DEFAULT 'bug',
+      priority        VARCHAR(16) NOT NULL DEFAULT 'normal'
+                      CHECK (priority IN ('low', 'normal', 'high', 'urgent')),
+      status          VARCHAR(24) NOT NULL DEFAULT 'open'
+                      CHECK (status IN ('open', 'in_progress', 'waiting_user', 'resolved', 'closed')),
+      subject         VARCHAR(200) NOT NULL,
+      summary         TEXT NOT NULL,
+      assigned_to     VARCHAR(64) DEFAULT '',
+      created_by      VARCHAR(32) NOT NULL DEFAULT 'admin_wa',
+      created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      resolved_at     TIMESTAMPTZ
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_support_tickets_session
+      ON support_tickets (session_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_support_tickets_status
+      ON support_tickets (status, updated_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_support_tickets_token
+      ON support_tickets (tracking_token);
+  CREATE INDEX IF NOT EXISTS idx_support_tickets_code
+      ON support_tickets (ticket_code);
+
+  CREATE TABLE IF NOT EXISTS ticket_updates (
+      id          BIGSERIAL PRIMARY KEY,
+      ticket_id   BIGINT NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+      status      VARCHAR(24) NOT NULL,
+      note        TEXT NOT NULL,
+      actor       VARCHAR(64) NOT NULL DEFAULT 'Tim Support',
+      is_public   BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_ticket_updates_ticket
+      ON ticket_updates (ticket_id, created_at ASC);
 
   CREATE OR REPLACE VIEW v_active_escalations AS
   SELECT
@@ -94,7 +140,7 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "cs_support" -v off
   REVOKE ALL ON DATABASE cs_support FROM PUBLIC;
   GRANT CONNECT ON DATABASE cs_support TO :"office_user";
   GRANT USAGE ON SCHEMA public TO :"office_user";
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE chat_history, chat_sessions, escalation_logs TO :"office_user";
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE chat_history, chat_sessions, escalation_logs, support_tickets, ticket_updates TO :"office_user";
   GRANT SELECT ON TABLE v_active_escalations TO :"office_user";
   GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO :"office_user";
 EOSQL
