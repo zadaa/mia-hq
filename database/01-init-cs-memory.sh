@@ -93,6 +93,9 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "cs_support" -v off
       resolved_at     TIMESTAMPTZ
   );
 
+  CREATE UNIQUE INDEX IF NOT EXISTS uq_support_tickets_escalation_id
+      ON support_tickets (escalation_id)
+      WHERE escalation_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_support_tickets_session
       ON support_tickets (session_id, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_support_tickets_status
@@ -108,6 +111,7 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "cs_support" -v off
       status      VARCHAR(24) NOT NULL,
       note        TEXT NOT NULL,
       actor       VARCHAR(64) NOT NULL DEFAULT 'Tim Support',
+      updated_by  VARCHAR(64),
       is_public   BOOLEAN NOT NULL DEFAULT TRUE,
       created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
   );

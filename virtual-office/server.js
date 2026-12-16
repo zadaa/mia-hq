@@ -70,6 +70,32 @@ function formatTicketCode(ticketId) {
   return `MIA-${ymd}-${pad(ticketId, 4)}`;
 }
 
+// A.3: Pastikan nomor WA tidak pernah dipakai sebagai nama publik
+function safePublicCustomerName(rawName) {
+  const cleaned = String(rawName || '').trim().slice(0, 120);
+  if (!cleaned || /^\+?[0-9\s()-]{8,20}$/.test(cleaned)) {
+    return 'Pelanggan';
+  }
+  return cleaned;
+}
+
+// B.6: Ubah alasan teknis internal menjadi topik ramah baca untuk pelapor
+function friendlyTicketSubject(rawReason, category) {
+  const text = String(rawReason || '').trim().slice(0, 180);
+  const isInternalReason = !text
+    || /^Terdeteksi kata kunci eskalasi/i.test(text)
+    || /^Sentimen pelanggan/i.test(text)
+    || /^Eskalasi (otomatis|manual)/i.test(text);
+  if (!isInternalReason) return text;
+  const byCat = {
+    bug: 'Laporan Gangguan Teknis / Bug Sistem',
+    nanya_data: 'Permintaan Bantuan & Informasi Data',
+    human_error: 'Bantuan Kendala Penggunaan / Akun',
+    umum: 'Permintaan Bantuan Customer Support'
+  };
+  return byCat[category] || 'Permintaan Bantuan Customer Support';
+}
+
 function validateStartupConfig() {
   const errors = [];
   if (!OFFICE_ADMIN_USER) {
@@ -101,6 +127,10 @@ const pool = new Pool({
   database: process.env.PGDATABASE || 'cs_support',
   user: process.env.PGUSER || 'cs_office_user',
   password: process.env.PGPASSWORD
+});
+
+pool.on('error', (err) => {
+  console.error('[MIA HQ ERROR] Koneksi database:', err.message);
 });
 
 // ============================================================================
@@ -458,9 +488,9 @@ app.get('/api/public/tickets/:token', publicTicketLimiter, async (req, res) => {
       return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
     }
 
-    // ZERO PII: Jangan pernah kembalikan session_id (no. WA) atau catatan internal!
+    // A.2 & A.3 ZERO PII: Jangan pernah kembalikan session_id (no. WA), summary mentah chat, atau username admin (updated_by)!
     const ticketRes = await pool.query(
-      `SELECT id, ticket_code, customer_name, category, priority, status, subject, summary,
+      `SELECT id, ticket_code, customer_name, category, priority, status, subject,
               assigned_to, created_at, updated_at, resolved_at
        FROM support_tickets
        WHERE tracking_token = $1
@@ -483,13 +513,12 @@ app.get('/api/public/tickets/:token', publicTicketLimiter, async (req, res) => {
       brand: BRAND_NAME,
       ticket: {
         ticket_code: ticket.ticket_code,
-        customer_name: ticket.customer_name,
+        customer_name: safePublicCustomerName(ticket.customer_name),
         category: ticket.category,
         priority: ticket.priority,
         status: ticket.status,
         status_label: TICKET_STATUS_LABELS[ticket.status] || ticket.status,
-        subject: ticket.subject,
-        summary: ticket.summary,
+        subject: friendlyTicketSubject(ticket.subject, ticket.category),
         assigned_to: ticket.assigned_to || 'Tim Support',
         created_at: ticket.created_at,
         updated_at: ticket.updated_at,
@@ -1518,11 +1547,17 @@ app.get('/api/tickets/:id', async (req, res) => {
 });
 
 app.post('/api/tickets', waActionLimiter, async (req, res) => {
+  let client = null;
+  let inTx = false;
   try {
     const body = req.body || {};
     const escalationId = body.escalationId ? Number(body.escalationId) : null;
+    if (escalationId !== null && (!Number.isInteger(escalationId) || escalationId <= 0)) {
+      return res.status(400).json({ error: 'ID eskalasi tidak valid.' });
+    }
+
     let sessionId = String(body.sessionId || '').trim();
-    let customerName = String(body.customerName || '').trim().slice(0, 120);
+    let rawCustomerName = String(body.customerName || '').trim().slice(0, 120);
     let category = String(body.category || '').trim();
     let subject = String(body.subject || '').trim().slice(0, 180);
     let summary = String(body.summary || '').trim().slice(0, 1500);
@@ -1532,21 +1567,29 @@ app.post('/api/tickets', waActionLimiter, async (req, res) => {
     const assignedTo = String(body.assignedTo || '').trim().slice(0, 60);
     const notifyCustomer = body.notifyCustomer !== false;
 
-    if (escalationId && Number.isInteger(escalationId) && escalationId > 0) {
-      const escRes = await pool.query(
-        `SELECT e.id, e.session_id, e.reason, e.trigger_message, e.category, e.ticket_id,
-                COALESCE(NULLIF(s.customer_name, ''), e.session_id) AS customer_name
-         FROM escalation_logs e
-         LEFT JOIN chat_sessions s ON s.session_id = e.session_id
-         WHERE e.id = $1`,
+    // B.2: Transaksi + SELECT ... FOR UPDATE mencegah duplikasi tiket saat request bersamaan
+    client = await pool.connect();
+    await client.query('BEGIN');
+    inTx = true;
+
+    if (escalationId) {
+      const escRes = await client.query(
+        `SELECT id, session_id, reason, trigger_message, category, ticket_id
+         FROM escalation_logs
+         WHERE id = $1
+         FOR UPDATE`,
         [escalationId]
       );
       if (escRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        inTx = false;
         return res.status(404).json({ error: 'Data eskalasi tidak ditemukan.' });
       }
       const esc = escRes.rows[0];
       if (esc.ticket_id) {
-        const existingRes = await pool.query(`SELECT * FROM support_tickets WHERE id = $1`, [esc.ticket_id]);
+        const existingRes = await client.query(`SELECT * FROM support_tickets WHERE id = $1`, [esc.ticket_id]);
+        await client.query('COMMIT');
+        inTx = false;
         if (existingRes.rows.length > 0) {
           const existing = existingRes.rows[0];
           return res.json({
@@ -1558,28 +1601,35 @@ app.post('/api/tickets', waActionLimiter, async (req, res) => {
           });
         }
       }
+      const sessInfo = await client.query(`SELECT customer_name FROM chat_sessions WHERE session_id = $1`, [esc.session_id]);
       sessionId = sessionId || esc.session_id;
-      customerName = customerName || esc.customer_name || esc.session_id;
+      rawCustomerName = rawCustomerName || sessInfo.rows[0]?.customer_name || '';
       category = category || esc.category || 'bug';
-      subject = subject || String(esc.reason || 'Laporan Kendala Support').slice(0, 180);
-      summary = summary || String(esc.trigger_message || esc.reason || 'Laporan diteruskan ke Tim Support.');
+      // Jangan pernah pakai esc.reason (catatan internal AI) sebagai topik publik; selalu ambil default kategori jika kosong
+      if (!subject) subject = friendlyTicketSubject('', category);
+      summary = summary || 'Laporan eskalasi Customer Support.';
     }
 
     if (!isValidSessionId(sessionId)) {
+      await client.query('ROLLBACK');
+      inTx = false;
       return res.status(400).json({ error: 'Format sessionId (nomor WA pelapor) tidak valid.' });
     }
-    if (!customerName) {
-      const sRes = await pool.query(`SELECT customer_name FROM chat_sessions WHERE session_id = $1`, [sessionId]);
-      customerName = sRes.rows[0]?.customer_name || sessionId;
+    if (!rawCustomerName) {
+      const sRes = await client.query(`SELECT customer_name FROM chat_sessions WHERE session_id = $1`, [sessionId]);
+      rawCustomerName = sRes.rows[0]?.customer_name || '';
     }
+
+    // A.3: Jangan pernah fallback ke nomor WA — pakai 'Pelanggan'
+    const customerName = safePublicCustomerName(rawCustomerName);
     const safeCategory = ['bug', 'nanya_data', 'human_error', 'umum'].includes(category) ? category : 'bug';
-    if (!subject) subject = 'Laporan Kendala Customer Support';
+    subject = subject ? friendlyTicketSubject(subject, safeCategory) : friendlyTicketSubject('', safeCategory);
     if (!summary) summary = subject;
 
     const trackingToken = generateTrackingToken();
     const tempCode = `TEMP-${crypto.randomBytes(6).toString('hex')}`;
 
-    const insertRes = await pool.query(
+    const insertRes = await client.query(
       `INSERT INTO support_tickets
          (ticket_code, tracking_token, escalation_id, session_id, customer_name, category, priority, status, subject, summary, assigned_to, created_by)
        VALUES ($1, $2, $3, $4, $5, $6, $7, 'open', $8, $9, $10, 'admin_web')
@@ -1589,28 +1639,34 @@ app.post('/api/tickets', waActionLimiter, async (req, res) => {
     const created = insertRes.rows[0];
     const ticketCode = formatTicketCode(created.id);
 
-    const updatedRes = await pool.query(
+    const updatedRes = await client.query(
       `UPDATE support_tickets SET ticket_code = $1 WHERE id = $2 RETURNING *`,
       [ticketCode, created.id]
     );
     const ticket = updatedRes.rows[0];
 
-    await pool.query(
-      `INSERT INTO ticket_updates (ticket_id, status, note, actor, is_public)
-       VALUES ($1, 'open', $2, $3, TRUE)`,
+    // A.2: actor publik = PIC atau 'Tim Support'; username login disimpan di updated_by (internal only)
+    const publicActor = assignedTo || 'Tim Support';
+    await client.query(
+      `INSERT INTO ticket_updates (ticket_id, status, note, actor, updated_by, is_public)
+       VALUES ($1, 'open', $2, $3, $4, TRUE)`,
       [
         ticket.id,
         'Tiket pengaduan resmi dibuat dan sedang menunggu antrian penanganan Tim Support.',
-        req.session?.user || 'Admin'
+        publicActor,
+        req.session?.user || 'admin'
       ]
     );
 
     if (escalationId) {
-      await pool.query(
+      await client.query(
         `UPDATE escalation_logs SET ticket_approval_status = 'created', ticket_id = $1 WHERE id = $2`,
         [ticket.id, escalationId]
       );
     }
+
+    await client.query('COMMIT');
+    inTx = false;
 
     const trackingUrl = buildTrackingUrl(ticket.tracking_token);
     let customerNotified = false;
@@ -1655,7 +1711,31 @@ app.post('/api/tickets', waActionLimiter, async (req, res) => {
       customerNotified
     });
   } catch (err) {
+    if (client && inTx) {
+      await client.query('ROLLBACK').catch(() => {});
+    }
+    // B.2: Jika tetap terjadi unique violation pada escalation_id, kembalikan tiket yang sudah ada
+    if (err && err.code === '23505' && req.body?.escalationId) {
+      try {
+        const existingRes = await pool.query(
+          `SELECT * FROM support_tickets WHERE escalation_id = $1 LIMIT 1`,
+          [Number(req.body.escalationId)]
+        );
+        if (existingRes.rows.length > 0) {
+          const existing = existingRes.rows[0];
+          return res.json({
+            ok: true,
+            alreadyExists: true,
+            ticket: { ...existing, tracking_url: buildTrackingUrl(existing.tracking_token) },
+            trackingUrl: buildTrackingUrl(existing.tracking_token),
+            customerNotified: false
+          });
+        }
+      } catch {}
+    }
     return handleInternalError(res, 'POST /api/tickets', err);
+  } finally {
+    client?.release();
   }
 });
 
@@ -1702,23 +1782,26 @@ app.post('/api/tickets/:id/update', waActionLimiter, async (req, res) => {
       return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
     }
 
+    // A.1: Cast eksplisit $1::varchar agar PostgreSQL tidak error 'inconsistent types deduced for parameter $1'
     const updatedRes = await pool.query(
       `UPDATE support_tickets
-       SET status = $1,
-           priority = COALESCE($2, priority),
-           assigned_to = COALESCE($3, assigned_to),
+       SET status = $1::varchar,
+           priority = COALESCE($2::varchar, priority),
+           assigned_to = COALESCE($3::varchar, assigned_to),
            updated_at = NOW(),
-           resolved_at = CASE WHEN $1 IN ('resolved', 'closed') THEN COALESCE(resolved_at, NOW()) ELSE NULL END
+           resolved_at = CASE WHEN $1::varchar IN ('resolved', 'closed') THEN COALESCE(resolved_at, NOW()) ELSE NULL END
        WHERE id = $4
        RETURNING *`,
       [status, priority, assignedTo, id]
     );
     const ticket = updatedRes.rows[0];
 
+    // A.2: actor publik = nama PIC atau 'Tim Support' (JANGAN tampilkan username login req.session.user di halaman publik!)
+    const publicActor = (assignedTo && assignedTo.trim()) || (ticket.assigned_to && ticket.assigned_to.trim()) || 'Tim Support';
     await pool.query(
-      `INSERT INTO ticket_updates (ticket_id, status, note, actor, is_public)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [ticket.id, status, note, assignedTo || req.session?.user || 'Tim Support', isPublic]
+      `INSERT INTO ticket_updates (ticket_id, status, note, actor, updated_by, is_public)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [ticket.id, status, note, publicActor, req.session?.user || 'admin', isPublic]
     );
 
     // Jika tiket selesai (resolved/closed), otomatis tandai escalation_logs terkait sebagai resolved
@@ -1781,7 +1864,7 @@ app.post('/api/tickets/:id/update', waActionLimiter, async (req, res) => {
 async function runRetentionCleanup() {
   if (CHAT_RETENTION_DAYS <= 0) return;
   try {
-    const [chatRes, escRes] = await Promise.all([
+    const [chatRes, escRes, ticketRes] = await Promise.all([
       pool.query(
         `DELETE FROM chat_history WHERE timestamp < NOW() - make_interval(days => $1)`,
         [CHAT_RETENTION_DAYS]
@@ -1789,11 +1872,18 @@ async function runRetentionCleanup() {
       pool.query(
         `DELETE FROM escalation_logs WHERE resolved_at IS NOT NULL AND resolved_at < NOW() - make_interval(days => $1)`,
         [CHAT_RETENTION_DAYS]
+      ),
+      // B.3: Hapus tiket selesai (resolved/closed) yang melewati masa retensi (otomatis cascade ke ticket_updates)
+      pool.query(
+        `DELETE FROM support_tickets
+         WHERE status IN ('resolved', 'closed')
+           AND COALESCE(resolved_at, updated_at) < NOW() - make_interval(days => $1)`,
+        [CHAT_RETENTION_DAYS]
       )
     ]);
-    if (chatRes.rowCount > 0 || escRes.rowCount > 0) {
+    if (chatRes.rowCount > 0 || escRes.rowCount > 0 || ticketRes.rowCount > 0) {
       console.log(
-        `[MIA HQ RETENTION] Menghapus ${chatRes.rowCount} chat & ${escRes.rowCount} log eskalasi lebih tua dari ${CHAT_RETENTION_DAYS} hari.`
+        `[MIA HQ RETENTION] Menghapus ${chatRes.rowCount} chat, ${escRes.rowCount} log eskalasi, & ${ticketRes.rowCount} tiket selesai lebih tua dari ${CHAT_RETENTION_DAYS} hari.`
       );
     }
   } catch (err) {
